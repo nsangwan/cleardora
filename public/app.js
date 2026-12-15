@@ -1,28 +1,52 @@
 const $ = (id) => document.getElementById(id),
   notice = (s) => ($("notice").textContent = s);
-function eventMetric(stage, cta) {
-  if (location.hostname === "dora.pistacks.com")
-    navigator.sendBeacon?.(
-      "https://ops.pistacks.com/v1/beacon",
-      JSON.stringify({
-        app: "cleardora",
-        kind: "funnel",
-        stage,
-        route: location.pathname,
-        cta,
-      }),
-    );
+function isInternal() {
+  if (
+    navigator.webdriver ||
+    new URLSearchParams(location.search).get("internal") === "1"
+  )
+    return true;
+  try {
+    return localStorage.getItem("pistack_internal") === "1";
+  } catch {
+    return false;
+  }
 }
-document
-  .querySelectorAll("[data-upgrade-cta], [data-ops-upgrade]")
-  .forEach(
-    (a) =>
-      (a.onclick = () =>
-        eventMetric(
-          "upgrade_click",
-          a.dataset.opsUpgrade ?? a.dataset.upgradeCta,
-        )),
-  );
+document.addEventListener(
+  "click",
+  (event) => {
+    if (location.hostname !== "dora.pistacks.com") return;
+    const link = event.target?.closest?.(
+      '[data-upgrade-cta], [data-ops-upgrade], .upgrade, a[href*="buy.polar.sh"], a[href*="/pricing"]',
+    );
+    if (!link) return;
+    const context =
+      link.dataset.upgradeCta ||
+      link.dataset.opsUpgrade ||
+      link.getAttribute("href") ||
+      link.textContent.trim() ||
+      "upgrade";
+    const url = "https://ops.pistacks.com/v1/beacon";
+    const body = JSON.stringify({
+      app: "cleardora",
+      kind: "funnel",
+      stage: "upgrade_click",
+      route: location.pathname,
+      context: context.slice(0, 120),
+      isInternal: isInternal(),
+    });
+    if (!navigator.sendBeacon?.(url, body))
+      fetch(url, {
+        method: "POST",
+        body,
+        credentials: "omit",
+        keepalive: true,
+        mode: "no-cors",
+      }).catch(() => {});
+    event.clearDoraUpgradeSent = true;
+  },
+  true,
+);
 async function api(path, body, headers = {}) {
   if (sessionStorage.license && !location.pathname.startsWith("/supplier/"))
     headers.Authorization = "Bearer " + sessionStorage.license;
@@ -212,9 +236,12 @@ if ($("preset")) {
     );
     offer(
       r,
-      entities > 1 || contracts > 10
-        ? "Pro is required to export this register."
-        : "Free includes two ZIP builds per month.",
+      r.error ||
+        (entities > 1 || contracts > 10
+          ? "Pro is required to export this register."
+          : r.valid
+            ? "Preflight passed. Free includes two ZIP builds per month."
+            : "Resolve the errors above before exporting."),
     );
     notice("");
   }
@@ -223,15 +250,7 @@ if ($("preset")) {
     $("offer").hidden = !plan;
     if (!plan) return;
     $("upgrade").href = plan.url;
-    $("pitch").textContent =
-      plan.errorCount +
-      (plan.errorCount === 1 ? " error" : " errors") +
-      " in " +
-      plan.templateCount +
-      " templates checked. " +
-      context +
-      " " +
-      plan.benefits;
+    $("pitch").textContent = context;
   }
   async function check() {
     const seq = ++sequence;
@@ -325,7 +344,7 @@ if ($("preset")) {
         show(r);
         return notice(r.error || "Correct the register before compiling.");
       }
-      offer(r, "ZIP built. Upgrade for recurring filings.");
+      offer(r, "ZIP built. Get unlimited exports for recurring filings.");
       const a = document.createElement("a");
       a.href = r.downloadUrl;
       a.download = r.filename;

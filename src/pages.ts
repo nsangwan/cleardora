@@ -99,7 +99,7 @@ ${
 <button id="run">Run verification →</button><output id="notice" role="status"></output></section>
 <section class="panel result"><div class="between"><h2>Verification results</h2><small id="source">SAMPLE</small></div><div id="summary" aria-live="polite"></div><div id="issues"></div><button id="repair" hidden>Restore the header, remove BOM &amp; recheck</button>
 <button id="compile" disabled>↓ Compile xBRL-CSV ZIP</button><label><input type="checkbox" id="publish"> Publish a public LEI badge on export</label><div id="download"></div>
-<div class="upsell" id="offer" hidden><a id="upgrade" href="${checkout}" data-ops-upgrade="post-run-result">ClearDORA Pro ($149/mo) ↗</a><p id="pitch"></p></div></section></div>
+<div class="upsell" id="offer" hidden><p id="pitch"></p><p>Prepare multi-entity xBRL-CSV ZIPs for NCA filing and use your Pro license as an API key.</p><a id="upgrade" href="${checkout}" data-upgrade-cta="post_run_pro">Upgrade to Pro · $149/mo ↗</a></div></section></div>
 <details class="panel"><summary>All 30 checks and reporting scope</summary><p id="baseline"></p><div id="checks"></div></details>`
 }
 <footer>Technical EBA 4.0 xBRL-CSV compilation and pre-filing verification only. Confirm NCA portal rules with your supervisor and your compliance officer. No legal advice.<div>${Object.entries(
