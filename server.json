@@ -3,12 +3,21 @@
   "name": "io.github.nsangwan/cleardora",
   "title": "ClearDORA",
   "description": "Validate EU DORA Registers of Information (ITS 2024/2956), LEIs and compile EBA xBRL-CSV ZIPs.",
-  "version": "1.0.1",
+  "version": "1.0.2",
+  "icons": [
+    {
+      "src": "https://dora.pistacks.com/logo.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    }
+  ],
   "websiteUrl": "https://dora.pistacks.com",
   "repository": {
     "url": "https://github.com/nsangwan/cleardora",
     "source": "github",
     "id": "1497256899"
   },
-  "remotes": [{ "type": "streamable-http", "url": "https://dora.pistacks.com/mcp" }]
+  "remotes": [
+    { "type": "streamable-http", "url": "https://dora.pistacks.com/mcp" }
+  ]
 }

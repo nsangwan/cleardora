@@ -1,4 +1,5 @@
 export { DoraWorkspaceDO } from "./workspace";
+import registry from "../server.json";
 import { Buffer } from "node:buffer";
 import { secret, type Supplier } from "./workspace";
 import { compile, hash } from "./compiler";
@@ -118,6 +119,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     if (path === "/.well-known/mcp.json")
       return json({
         serverInfo,
+        icons: registry.icons,
         versions,
         transport: "streamable-http",
         url: base + "/mcp",

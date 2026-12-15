@@ -276,8 +276,33 @@ for (const protocolVersion of versions)
       (await rpc("initialize", { protocolVersion })).result.protocolVersion,
     ).toBe(protocolVersion),
   );
-it("tool list", async () =>
-  expect((await rpc("tools/list")).result.tools).toHaveLength(4));
+function assertDescribedProperties(schema: any, path: string) {
+  const props = schema?.properties;
+  if (!props) return;
+  for (const [key, prop] of Object.entries<any>(props)) {
+    const next = `${path}.${key}`;
+    expect(prop.description, next).toMatch(/\S/);
+    assertDescribedProperties(prop, next);
+  }
+}
+
+it("tool list", async () => {
+  const { tools: listed } = (await rpc("tools/list")).result;
+  expect(listed).toHaveLength(4);
+  for (const tool of listed) {
+    const readOnly = tool.name !== "compile_dora_xbrl_csv";
+    expect(tool.title).toMatch(/\S/);
+    expect(tool.annotations).toEqual({
+      title: tool.title,
+      readOnlyHint: readOnly,
+      destructiveHint: false,
+      idempotentHint: readOnly,
+      openWorldHint: false,
+    });
+    expect(Object.keys(tool.inputSchema.properties).length).toBeGreaterThan(0);
+    assertDescribedProperties(tool.inputSchema, tool.name);
+  }
+});
 it("ping", async () => expect((await rpc("ping")).result).toEqual({}));
 it("notifications", async () =>
   expect(
@@ -484,7 +509,10 @@ const primary = "https://dora.pistacks.com";
 const legacy = "https://dora.preps.in";
 
 it("publishes matching registry and MCP discovery metadata", async () => {
-  expect(registry.version).toBe("1.0.1");
+  expect(registry.version).toBe("1.0.2");
+  expect(registry.icons).toEqual([
+    { src: primary + "/logo.png", mimeType: "image/png", sizes: ["512x512"] },
+  ]);
   expect(registry.description.length).toBeLessThanOrEqual(100);
   expect(registry.websiteUrl).toBe(primary);
   expect(registry.remotes).toEqual([
@@ -492,6 +520,7 @@ it("publishes matching registry and MCP discovery metadata", async () => {
   ]);
   expect(await (await call("/.well-known/mcp.json")).json()).toMatchObject({
     url: primary + "/mcp",
+    icons: registry.icons,
     serverInfo: { version: registry.version },
   });
 });
@@ -555,7 +584,7 @@ for (const origin of [primary, legacy]) {
     });
     expect(mcp.status).toBe(200);
     expect(await mcp.json()).toMatchObject({
-      result: { serverInfo: { version: "1.0.1" } },
+      result: { serverInfo: { version: registry.version } },
     });
   });
 }

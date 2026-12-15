@@ -1,60 +1,183 @@
+import registry from "../server.json";
 import { proUpgrade } from "./upgrade";
 import { ids, schemas } from "./templates";
 import { validateLei } from "./lei";
 export const versions = ["2025-03-26", "2025-06-18", "2025-11-25"];
-export const serverInfo = { name: "cleardora", version: "1.0.1" };
+export const serverInfo = { name: "cleardora", version: registry.version };
+const tableDescriptions: Record<string, string> = {
+  "b_01.01":
+    "Entity maintaining the register (1 row: entityLei, name, country, entityType, nca, refPeriod). Primary key: entityLei.",
+  "b_01.02":
+    "Financial entities within the scope of consolidation (entityLei, name, country, entityType, hierarchy, parentLei, lastUpdate, inclusionDate, deletionDate, currency, totalAssets in nominal base currency units). Primary key: entityLei.",
+  "b_01.03":
+    "Branches of financial entities outside the head office member state (branchId, headOfficeLei, name, country). Supply [] if none. Primary key: branchId.",
+  "b_02.01":
+    "Contractual arrangements general information (contractRef, arrangementType, overarchingRef, currency, annualExpense in nominal currency units). Primary key: contractRef.",
+  "b_02.02":
+    "Contractual arrangements specific information linking contracts, entities, ICT providers, functions, dates, notice periods in days, storage and locations (eba_GA:CC). Primary key: (contractRef, entityLei, providerId, idType, functionId, serviceCode).",
+  "b_02.03":
+    "Linked or overarching contractual arrangements (contractRef, linkedRef, linked). Supply [] if none. Primary key: (contractRef, linkedRef).",
+  "b_03.01":
+    "Entities signing contractual arrangements for receiving ICT services (contractRef, entityLei, signed). Primary key: (contractRef, entityLei).",
+  "b_03.02":
+    "ICT third-party service providers signing contractual arrangements (contractRef, providerId, idType). Primary key: (contractRef, providerId).",
+  "b_03.03":
+    "Entities making use of ICT services under the contract when distinct from signing entities (contractRef, entityLei, signed). Supply [] if none. Primary key: (contractRef, entityLei).",
+  "b_04.01":
+    "Financial entities making use of the ICT services (contractRef, entityLei, indicator, branchId). Primary key: (contractRef, entityLei, indicator, branchId).",
+  "b_05.01":
+    "ICT third-party service providers master register (providerId, idType, alternateId, alternateType, legalName, latinName, providerType, country, currency, annualExpense, parentId, parentType). Primary key: providerId.",
+  "b_05.02":
+    "ICT service sub-contracting supply chain ranking (contractRef, serviceCode, providerId, idType, rank starting at 1, recipientId, recipientType). Primary key: (contractRef, serviceCode, providerId, idType).",
+  "b_06.01":
+    "Identification of critical or important functions (functionId, activity, name, entityLei, criticality, reason, assessmentDate, rto and rpo in minutes, impact). Primary key: functionId.",
+  "b_07.01":
+    "Assessments of ICT services supporting critical or important functions (contractRef, providerId, idType, serviceCode, substitutability, reason, lastAudit, exitPlan, reintegration, impact, alternatives, alternativeNames). Primary key: (contractRef, providerId, idType, serviceCode).",
+  "b_99.01":
+    "Definitions of entity-internal codes and terms used across the register (code, description, definition3..definition19). Supply [] if none. Primary key: code.",
+};
 const register = {
   type: "object",
+  description:
+    'Complete DORA Register of Information JSON object with EBA 4.0 reporting parameters and 15 template tables (as returned by GET /api/sample). Example: {"parameters":{"entityID":"rs:990000DORATEST000181.IND","refPeriod":"2026-12-31","baseCurrency":"iso4217:EUR","decimalsMonetary":"0","decimalsInteger":"0"},"tables":{"b_01.01":[...]}}.',
   properties: {
-    parameters: { type: "object" },
+    parameters: {
+      type: "object",
+      description:
+        "EBA xBRL-CSV reporting parameters written to reports/parameters.csv (entityID, refPeriod, baseCurrency, decimalsMonetary, decimalsInteger).",
+      properties: {
+        entityID: {
+          type: "string",
+          description:
+            "Reporting entity identifier formatted as rs:<20-char LEI>.IND (individual) or rs:<20-char LEI>.CON (consolidated group), matching b_01.01[0].entityLei. Example: rs:990000DORATEST000181.IND.",
+          examples: ["rs:990000DORATEST000181.IND"],
+        },
+        refPeriod: {
+          type: "string",
+          description:
+            "Reporting reference date in ISO 8601 YYYY-MM-DD format, matching b_01.01[0].refPeriod. Example: 2026-12-31.",
+          examples: ["2026-12-31"],
+        },
+        baseCurrency: {
+          type: "string",
+          description:
+            "Reporting base currency prefixed with iso4217: and an uppercase 3-letter ISO 4217 code. Example: iso4217:EUR.",
+          examples: ["iso4217:EUR"],
+        },
+        decimalsMonetary: {
+          type: "string",
+          description:
+            'Monetary precision exponent for xBRL-CSV export; ClearDORA profile requires "0". Example: "0".',
+          examples: ["0"],
+        },
+        decimalsInteger: {
+          type: "string",
+          description:
+            'Integer precision exponent for xBRL-CSV export; defaults to "0". Example: "0".',
+          examples: ["0"],
+        },
+      },
+    },
     tables: {
       type: "object",
+      description:
+        "Map of all 15 EBA 4.0 DORA Register of Information template tables keyed by lowercase template ID (b_01.01 through b_99.01). Each row may use field names or EBA cNNNN column codes.",
       properties: Object.fromEntries(
-        ids.map((id) => [id, { type: "array", items: { type: "object" } }]),
+        ids.map((id) => [
+          id,
+          {
+            type: "array",
+            description: tableDescriptions[id],
+            items: { type: "object" },
+          },
+        ]),
       ),
     },
   },
   required: ["parameters", "tables"],
 };
-export const tools = [
-  [
-    "validate_dora_roi",
-    "Check a DORA register against 30 preparation rules.",
-    "register",
-    register,
-  ],
-  [
-    "compile_dora_xbrl_csv",
-    "Check and compile an EBA 4.0 ZIP using an export credit.",
-    "register",
-    register,
-  ],
-  [
-    "validate_lei_checksum",
-    "Check an ISO 17442 identifier and return expected digits.",
-    "lei",
-    { type: "string" },
-  ],
-  [
-    "lookup_dora_template_schema",
-    "Get RoI columns, domain prefixes and foreign keys.",
-    "template",
-    { type: "string", enum: ids },
-  ],
-].map(([name, description, key, schema], i) => ({
-  name,
-  description,
-  inputSchema: {
-    type: "object",
-    properties: { [String(key)]: schema },
-    required: [key],
+const toolConfigs = [
+  {
+    name: "validate_dora_roi",
+    title: "Validate DORA Register of Information",
+    description: "Check a DORA register against 30 preparation rules.",
+    key: "register",
+    schema: register,
+    annotations: {
+      title: "Validate DORA Register of Information",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
   },
-  annotations: {
-    readOnlyHint: i !== 1,
-    idempotentHint: i !== 1,
-    openWorldHint: false,
+  {
+    name: "compile_dora_xbrl_csv",
+    title: "Compile DORA xBRL-CSV Filing Package",
+    description: "Check and compile an EBA 4.0 ZIP using an export credit.",
+    key: "register",
+    schema: register,
+    annotations: {
+      title: "Compile DORA xBRL-CSV Filing Package",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
   },
-}));
+  {
+    name: "validate_lei_checksum",
+    title: "Validate ISO 17442 LEI Checksum",
+    description: "Check an ISO 17442 identifier and return expected digits.",
+    key: "lei",
+    schema: {
+      type: "string",
+      description:
+        "20-character ISO 17442 Legal Entity Identifier (18 uppercase alphanumeric characters followed by 2 MOD 97-10 check digits, no spaces or hyphens). Example: 5493001KJTIIGC8Y1R12.",
+      examples: ["5493001KJTIIGC8Y1R12"],
+    },
+    annotations: {
+      title: "Validate ISO 17442 LEI Checksum",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "lookup_dora_template_schema",
+    title: "Look up DORA RoI Template Schema",
+    description: "Get RoI columns, domain prefixes and foreign keys.",
+    key: "template",
+    schema: {
+      type: "string",
+      enum: ids,
+      description:
+        "Lowercase EBA DORA 4.0 Register of Information template identifier from b_01.01 through b_99.01. Example: b_01.01.",
+      examples: ["b_01.01"],
+    },
+    annotations: {
+      title: "Look up DORA RoI Template Schema",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+];
+export const tools = toolConfigs.map(
+  ({ name, title, description, key, schema, annotations }) => ({
+    name,
+    title,
+    description,
+    inputSchema: {
+      type: "object",
+      properties: { [key]: schema },
+      required: [key],
+    },
+    annotations,
+  }),
+);
 export async function mcp(
   body: any,
   pro: boolean,
