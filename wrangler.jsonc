@@ -4,7 +4,11 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "account_id": "ebab7ac149fc15a373ae1a6a7043f8c8",
-  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "routes": [
+    { "pattern": "dora.pistacks.com", "custom_domain": true },
+    { "pattern": "dora.preps.in", "custom_domain": true }
+  ],
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   "ai": { "binding": "AI" },
   "durable_objects": {
     "bindings": [{ "name": "DORA_DO", "class_name": "DoraWorkspaceDO" }],

@@ -69,6 +69,12 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     post = req.method === "POST",
     get = req.method === "GET" || req.method === "HEAD",
     live = url.origin === base;
+  const legacy = url.hostname === "dora.preps.in";
+  if (legacy && get)
+    return new Response(null, {
+      status: 301,
+      headers: { Location: base + path + url.search },
+    });
   const db = (name: string) => env.DORA_DO.getByName(name);
   const supplier = path.match(
     /^\/(?:api\/v1\/)?supplier\/([a-f0-9]{64})\.([a-f0-9]{48}\.[a-f0-9]{64})$/,
@@ -171,6 +177,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       return json(outcome, "error" in outcome ? outcome.status : 200);
     }
   }
+  if (get) return;
   if (!post) return fail("Not found", 404);
   if (Number(req.headers.get("content-length")) > 8 * 1024 * 1024)
     return fail("Maximum 8 MiB", 413);
@@ -343,7 +350,12 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       ? json({
           owner,
           expires: invitation.expires,
-          url: url.origin + "/supplier/" + id + "." + invitation.token,
+          url:
+            (legacy ? base : url.origin) +
+            "/supplier/" +
+            id +
+            "." +
+            invitation.token,
         })
       : fail("Select an existing contract and service.");
   }
@@ -390,6 +402,12 @@ export default {
     let response;
     try {
       response = await handle(req, env, ctx);
+      if (!response) {
+        // Keep static asset caching separate from private API and page responses.
+        const asset = await env.ASSETS.fetch(req);
+        if (asset.status !== 404) return asset;
+        response = fail("Not found", 404);
+      }
     } catch (e) {
       if (
         e instanceof SyntaxError ||
@@ -416,7 +434,7 @@ export default {
     h.set("Cache-Control", "private, no-store");
     h.set(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'self' https://ops.preps.in; connect-src 'self' https://ops.preps.in; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      "default-src 'self'; script-src 'self' https://ops.pistacks.com; connect-src 'self' https://ops.pistacks.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     );
     return response;
   },

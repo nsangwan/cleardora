@@ -1,4 +1,4 @@
-export const OPS_INGEST_URL = "https://ops.preps.in/v1/ingest";
+export const OPS_INGEST_URL = "https://ops.pistacks.com/v1/ingest";
 export const OPS_APP = "cleardora";
 export const SENTRY_DSN =
   "https://705b84095337618d7c57a44ad84a72b5@o4511750465650688.ingest.de.sentry.io/4512603742666832";
@@ -127,7 +127,7 @@ async function reportSentryEvent(
     timestamp: nowIso,
     platform: "javascript",
     environment: "production",
-    server_name: "dora.preps.in",
+    server_name: "dora.pistacks.com",
     transaction: event.route,
     sdk: { name: "cleardora.workers.envelope", version: "1.0.0" },
     ...(request
@@ -225,7 +225,7 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
   ) {
     return true;
   }
-  if (!request || new URL(request.url).hostname !== "dora.preps.in")
+  if (!request || new URL(request.url).hostname !== "dora.pistacks.com")
     return true;
   return false;
 }

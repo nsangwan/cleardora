@@ -2,7 +2,7 @@ import { proUpgrade } from "./upgrade";
 import { ids, schemas } from "./templates";
 import { validateLei } from "./lei";
 export const versions = ["2025-03-26", "2025-06-18", "2025-11-25"];
-export const serverInfo = { name: "cleardora", version: "1.0.0" };
+export const serverInfo = { name: "cleardora", version: "1.0.1" };
 const register = {
   type: "object",
   properties: {

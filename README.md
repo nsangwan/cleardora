@@ -1,6 +1,6 @@
 # ClearDORA
 
-[ClearDORA](https://dora.preps.in) checks EU DORA registers and prepares xBRL-CSV packages. The 30 checks are a technical preparation profile. They do not constitute regulatory assurance, official EBA rule execution or a submission to an NCA.
+[ClearDORA](https://dora.pistacks.com) checks EU DORA registers and prepares xBRL-CSV packages. The 30 checks are a technical preparation profile. They do not constitute regulatory assurance, official EBA rule execution or a submission to an NCA.
 
 ## Development
 
@@ -29,7 +29,7 @@ Wrangler serves the local app on port 5101. AI requests may consume remote resou
 
 POST register JSON to /api/validate or /api/compile. The compiler returns a filename, manifest, digest, base64 ZIP and temporary download URL. Send ZIP bytes to /api/validate-zip?filename=... or use a multipart file field. POST text and an optional ai boolean to /api/extract as JSON. AI uses Workers AI only on explicit request when local parsing cannot produce a register.
 
-Use Streamable HTTP at https://dora.preps.in/mcp and discover the tools at /.well-known/mcp.json. Free usage is metered by hashed IP, shared across HTTP and MCP. Pro uses a hashed Bearer license. Monthly MCP limits are 100 free and 10,000 Pro. AI budgets are 2 and 100. Free exports are limited to 2 per month, 1 entity and 10 contracts. Unlimited Pro exports remain subject to Worker resource limits. Keep requests and expanded archives within 8 MiB and supplier snapshots within SQLite row limits.
+Use Streamable HTTP at https://dora.pistacks.com/mcp and discover the tools at /.well-known/mcp.json. Free usage is metered by hashed IP, shared across HTTP and MCP. Pro uses a hashed Bearer license. Monthly MCP limits are 100 free and 10,000 Pro. AI budgets are 2 and 100. Free exports are limited to 2 per month, 1 entity and 10 contracts. Unlimited Pro exports remain subject to Worker resource limits. Keep requests and expanded archives within 8 MiB and supplier snapshots within SQLite row limits.
 
 Pro activation defaults to email. Set POLAR_ORGANIZATION_ID and POLAR_BENEFIT_ID for Polar validation, or configure PRO_KEY as a Worker secret for a manually issued license. Never commit keys.
 

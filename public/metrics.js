@@ -4,11 +4,11 @@ if (navigator.sendBeacon) {
   const send = navigator.sendBeacon.bind(navigator);
   navigator.sendBeacon = (url, body) => {
     if (
-      url === "https://ops.preps.in/v1/beacon" &&
-      location.hostname !== "dora.preps.in"
+      url === "https://ops.pistacks.com/v1/beacon" &&
+      location.hostname !== "dora.pistacks.com"
     )
       return true;
-    if (url !== "https://ops.preps.in/v1/beacon") return send(url, body);
+    if (url !== "https://ops.pistacks.com/v1/beacon") return send(url, body);
     // beacon.js also reports pricing/Polar clicks with the raw checkout URL.
     // app.js sends a single string beacon with the CTA name instead.
     if (body instanceof Blob && body.type === "application/json") {

@@ -1,9 +1,9 @@
 const $ = (id) => document.getElementById(id),
   notice = (s) => ($("notice").textContent = s);
 function eventMetric(stage, cta) {
-  if (location.hostname === "dora.preps.in")
+  if (location.hostname === "dora.pistacks.com")
     navigator.sendBeacon?.(
-      "https://ops.preps.in/v1/beacon",
+      "https://ops.pistacks.com/v1/beacon",
       JSON.stringify({
         app: "cleardora",
         kind: "funnel",
@@ -103,7 +103,7 @@ if ($("license"))
       if ((await api("license", {})).pro)
         return notice("Pro active for this session.");
       delete sessionStorage.license;
-      notice("License unavailable. Contact hello@preps.in for activation.");
+      notice("License unavailable. Contact hello@pistacks.com for activation.");
     } catch (e) {
       notice(e.message);
     }

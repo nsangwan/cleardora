@@ -1,3 +1,4 @@
+import registry from "../server.json";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { env, exports } from "cloudflare:workers";
 import { Buffer } from "node:buffer";
@@ -333,7 +334,7 @@ it("indexnow", async () => {
   expect(await (await call("/" + k + ".txt")).text()).toBe(k);
 });
 it("no ops or sentry", async () => {
-  const request = new Request("https://dora.preps.in/", {
+  const request = new Request("https://dora.pistacks.com/", {
     headers: { "x-ops-capture": "1" },
   });
   expect(shouldSkipOpsFetch(request)).toBe(true);
@@ -417,7 +418,7 @@ it("publishes every page in both discovery documents", async () => {
   for (const path of ["/sitemap.xml", "/llms.txt"]) {
     const body = await (await call(path)).text();
     for (const route of Object.keys(routes))
-      expect(body).toContain("https://dora.preps.in" + route);
+      expect(body).toContain("https://dora.pistacks.com" + route);
   }
 });
 
@@ -450,7 +451,7 @@ it("accepts FSMA as an alternative Belgian supervisor only", () => {
 });
 
 it("distinguishes live checks, examples and automatic LEI previews without network calls", async () => {
-  const origin = "https://dora.preps.in";
+  const origin = "https://dora.pistacks.com";
   for (const path of [
     "/api/validate",
     "/api/validate-zip",
@@ -478,3 +479,83 @@ it("distinguishes live checks, examples and automatic LEI previews without netwo
   ).toBeNull();
   expect(fetch).not.toHaveBeenCalled();
 });
+
+const primary = "https://dora.pistacks.com";
+const legacy = "https://dora.preps.in";
+
+it("publishes matching registry and MCP discovery metadata", async () => {
+  expect(registry.version).toBe("1.0.1");
+  expect(registry.description.length).toBeLessThanOrEqual(100);
+  expect(registry.websiteUrl).toBe(primary);
+  expect(registry.remotes).toEqual([
+    { type: "streamable-http", url: primary + "/mcp" },
+  ]);
+  expect(await (await call("/.well-known/mcp.json")).json()).toMatchObject({
+    url: primary + "/mcp",
+    serverInfo: { version: registry.version },
+  });
+});
+
+it("links to the canonical site, hub, support and beacon", async () => {
+  const url = primary + "/b2b-advisory-api";
+  const response = await exports.default.fetch(url);
+  const html = await response.text();
+  expect(html).toContain('rel="canonical" href="' + url + '"');
+  expect(html).toContain('href="https://pistacks.com"');
+  expect(html).toContain("mailto:hello@pistacks.com");
+  expect(html).toContain("https://ops.pistacks.com/beacon.js");
+  expect(response.headers.get("Content-Security-Policy")).toContain(
+    "connect-src 'self' https://ops.pistacks.com",
+  );
+});
+
+for (const method of ["GET", "HEAD"]) {
+  it(method + " redirects legacy pages, assets and endpoints", async () => {
+    for (const path of [
+      "/docs?a=x%2Fy&a=b+c",
+      "/app.js",
+      "/mcp",
+      "/api/sample",
+    ]) {
+      const response = await exports.default.fetch(legacy + path, {
+        method,
+        redirect: "manual",
+      });
+      expect(response.status).toBe(301);
+      expect(response.headers.get("Location")).toBe(primary + path);
+    }
+  });
+}
+
+it("serves static assets on the primary host", async () => {
+  const response = await exports.default.fetch(primary + "/app.js");
+  expect(response.status).toBe(200);
+  expect(await response.text()).toContain("https://ops.pistacks.com/v1/beacon");
+});
+
+for (const origin of [primary, legacy]) {
+  it("handles API and MCP POSTs directly on " + origin, async () => {
+    const post = (path: string, data: unknown) =>
+      exports.default.fetch(origin + path, {
+        method: "POST",
+        redirect: "manual",
+        headers: { origin, "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+    const api = await post("/api/lei", {
+      lei: computeValidLei("123456789012345678"),
+    });
+    expect(api.status).toBe(200);
+    expect(await api.json()).toMatchObject({ valid: true });
+    const mcp = await post("/mcp", {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {},
+    });
+    expect(mcp.status).toBe(200);
+    expect(await mcp.json()).toMatchObject({
+      result: { serverInfo: { version: "1.0.1" } },
+    });
+  });
+}
