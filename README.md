@@ -1,0 +1,38 @@
+# ClearDORA
+
+[ClearDORA](https://dora.preps.in) checks EU DORA registers and prepares xBRL-CSV packages. The 30 checks are a technical preparation profile. They do not constitute regulatory assurance, official EBA rule execution or a submission to an NCA.
+
+## Development
+
+Use Node 22.15.0. From the repository root run
+
+```sh
+export PATH="/usr/local/bin:$PATH"
+npm ci
+npx wrangler types
+npm run typecheck
+npm test
+npm run dev
+```
+
+Wrangler serves the local app on port 5101. AI requests may consume remote resources. Vitest disables remote bindings and outbound telemetry. The test suite exercises the Worker, SQLite Durable Objects and ZIP contents.
+
+## Data and reporting profile
+
+- [ITS (EU) 2024/2956](https://eur-lex.europa.eu/eli/reg_impl/2024/2956/oj/eng) and [EBA technical resources](https://www.eba.europa.eu/activities/direct-supervision-and-oversight/digital-operational-resilience-act/preparation-dora-application) are the references. The code lists in src/codes.json are derived from the EBA 4.0 dropdown workbook updated 3 March 2025. Confirm current taxonomy, deactivations, identifiers and deadlines with the receiving authority.
+- Sample names, service assignments, LEIs and contracts are illustrative. A valid checksum does not prove registration or ownership. The supervisor mapping covers common authorities and may require changes for sector-specific filings.
+- The requested export profile uses a flat ZIP with 19 files, DORA010000, decimalsMonetary 0 and headers for empty templates. The EBA sample uses a wrapper directory, DORA010100 and different monetary precision. ZIP validation accepts a wrapper directory. The error references are ClearDORA labels. DORA-30 reports the baseline and requires manual review of deactivations.
+- The register uses minutes for recovery objectives. ZIP exports round positive durations up to whole hours and keep zero for undefined objectives. ZIP imports convert hours to minutes. Concentration checks use nominal contract amounts without FX conversion. A contract shared by providers counts once for each provider. Review the underlying spend.
+- Structured inputs use parameters and tables keyed by lowercase template ID. Rows support field names or cNNNN keys. See GET /api/sample and the schema lookup tool. The CSV importer assumes standalone contracts, signatories, legal persons and direct suppliers. Review every inferred field. Add missing assessments in the JSON editor.
+
+## Endpoints and operations
+
+POST register JSON to /api/validate or /api/compile. The compiler returns a filename, manifest, digest, base64 ZIP and temporary download URL. Send ZIP bytes to /api/validate-zip?filename=... or use a multipart file field. POST text and an optional ai boolean to /api/extract as JSON. AI uses Workers AI only on explicit request when local parsing cannot produce a register.
+
+Use Streamable HTTP at https://dora.preps.in/mcp and discover the tools at /.well-known/mcp.json. Free usage is metered by hashed IP, shared across HTTP and MCP. Pro uses a hashed Bearer license. Monthly MCP limits are 100 free and 10,000 Pro. AI budgets are 2 and 100. Free exports are limited to 2 per month, 1 entity and 10 contracts. Unlimited Pro exports remain subject to Worker resource limits. Keep requests and expanded archives within 8 MiB and supplier snapshots within SQLite row limits.
+
+Pro activation defaults to email. Set POLAR_ORGANIZATION_ID and POLAR_BENEFIT_ID for Polar validation, or configure PRO_KEY as a Worker secret for a manually issued license. Never commit keys.
+
+Downloads expire after 24 hours. Treat package URLs, owner keys and supplier links as secrets. Supplier invitations store a snapshot in SQLite. Load submitted answers before creating invitations for a changed snapshot. Replacing a workspace snapshot invalidates earlier invitations. Keep the browser session open or retain the owner key securely. Badges are opt-in self-submitted preflight results. They do not verify entity ownership.
+
+Run npx wrangler deploy to deploy. A v-prefixed Git tag starts the OIDC publication workflow. Match server.json to the release version before tagging.

@@ -1,0 +1,29 @@
+{
+  "name": "cleardora",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "vitest run",
+    "types": "wrangler types",
+    "typecheck": "tsc --noEmit",
+    "dev": "wrangler dev --local --port 5101"
+  },
+  "keywords": [],
+  "author": "",
+  "description": "",
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.11.1",
+    "@types/node": "^22.20.8",
+    "prettier": "^3.10.2",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "wrangler": "4.172.1"
+  },
+  "dependencies": {
+    "@sentry/cloudflare": "^11.27.0",
+    "csv-parse": "^7.0.3",
+    "i18n-iso-countries": "^7.14.0",
+    "fflate": "^0.8.2",
+    "standardwebhooks": "^1.4.2"
+  },
+  "type": "module"
+}

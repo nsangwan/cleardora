@@ -1,0 +1,247 @@
+import { DurableObject } from "cloudflare:workers";
+import { randomBytes, createHmac, timingSafeEqual } from "node:crypto";
+import { Buffer } from "node:buffer";
+import { ids, leiType, yes, type Row, type Register } from "./templates";
+import { country, validateLei } from "./verifier";
+import type { compile } from "./compiler";
+export const secret = () => randomBytes(24).toString("hex");
+type Entry = { v: string };
+type Invite = {
+  expires: number;
+  used: boolean;
+  contractRef: string;
+  serviceCode: string;
+  providerId: string;
+};
+export type Supplier = {
+  legalName: string;
+  lei: string;
+  parentLei?: string;
+  country: string;
+  locationOfDataStorage: string;
+  locationOfDataProcessing: string;
+  subcontractors?: { legalName: string; lei: string; country: string }[];
+};
+type Outcome = { error: string; status: number } | { ok: true };
+export class DoraWorkspaceDO extends DurableObject<Env> {
+  private sql = this.ctx.storage.sql;
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS state(k TEXT PRIMARY KEY,v TEXT NOT NULL)",
+    );
+    if (!this.get("secret")) this.put("secret", secret());
+  }
+  private get<T>(k: string): T | undefined {
+    const row = this.sql
+      .exec<Entry>("SELECT v FROM state WHERE k=?", k)
+      .toArray()[0];
+    return row && JSON.parse(row.v);
+  }
+  private put(k: string, v: unknown) {
+    this.sql.exec(
+      "INSERT OR REPLACE INTO state VALUES(?,?)",
+      k,
+      JSON.stringify(v),
+    );
+  }
+  reserve(kind: "ai" | "compile" | "mcp", pro: boolean) {
+    const k = kind + new Date().toISOString().slice(0, 7),
+      used = this.get<number>(k) ?? 0;
+    if (
+      used >=
+      (kind === "mcp"
+        ? pro
+          ? 10000
+          : 100
+        : pro
+          ? kind === "ai"
+            ? 100
+            : Infinity
+          : 2)
+    )
+      return false;
+    this.put(k, used + 1);
+    return true;
+  }
+  async store(file: ReturnType<typeof compile>) {
+    this.put("name", file.filename);
+    for (let i = 0; i < file.base64.length; i += 500000)
+      this.put("part" + i, file.base64.slice(i, i + 500000));
+    this.put("length", file.base64.length);
+    await this.ctx.storage.setAlarm(Date.now() + 86400000);
+  }
+  download() {
+    const filename = this.get<string>("name");
+    if (!filename) return null;
+    let base64 = "";
+    for (let i = 0; i < this.get<number>("length")!; i += 500000)
+      base64 += this.get<string>("part" + i);
+    return { filename, base64 };
+  }
+  async alarm() {
+    await this.ctx.storage.deleteAll();
+  }
+  badge(period?: string) {
+    if (period) this.put("period", period);
+    return this.get<string>("period") ?? null;
+  }
+  register() {
+    return this.get<Register>("register") ?? null;
+  }
+  private sign(id: string) {
+    return createHmac("sha256", this.get<string>("secret")!)
+      .update(id)
+      .digest("hex");
+  }
+  invite(r: Register, contractRef: string, serviceCode: string) {
+    const line = r.tables[ids[4]].find(
+      (x) => x.contractRef === contractRef && x.serviceCode === serviceCode,
+    );
+    if (!line) return null;
+    const id = secret(),
+      expires = Date.now() + 7 * 86400000;
+    const previous = this.register();
+    if (previous && JSON.stringify(previous) !== JSON.stringify(r)) {
+      this.sql.exec("DELETE FROM state WHERE length(k)=48");
+    }
+    this.put("register", r);
+    this.put(id, {
+      expires,
+      contractRef,
+      serviceCode,
+      providerId: line.providerId,
+      used: false,
+    });
+    return { token: id + "." + this.sign(id), expires };
+  }
+  private lookup(token: string) {
+    const [id, sig] = token.split(".");
+    if (
+      !/^[a-f0-9]{48}\.[a-f0-9]{64}$/.test(token) ||
+      !timingSafeEqual(Buffer.from(sig), Buffer.from(this.sign(id)))
+    )
+      return;
+    const v = this.get<Invite>(id);
+    if (v && !v.used && v.expires > Date.now()) return v;
+  }
+  available(token: string) {
+    return !!this.lookup(token);
+  }
+  submit(token: string, data: Supplier): Outcome {
+    const v = this.lookup(token);
+    if (!v)
+      return { error: "Invalid, used or expired invitation.", status: 410 };
+    const {
+      lei,
+      parentLei,
+      locationOfDataProcessing,
+      locationOfDataStorage,
+      subcontractors = [],
+    } = data;
+    if (!Array.isArray(subcontractors))
+      return { error: "Expected subcontractor list.", status: 422 };
+    const people = [data, ...subcontractors];
+    if (
+      !Array.isArray(subcontractors) ||
+      people.some(
+        (p) =>
+          typeof p.legalName !== "string" ||
+          !p.legalName.trim() ||
+          !validateLei(p.lei).valid ||
+          !country(p.country),
+      ) ||
+      new Set(people.map((x) => x.lei)).size !== people.length ||
+      (parentLei && !validateLei(parentLei).valid) ||
+      !country(locationOfDataProcessing) ||
+      !country(locationOfDataStorage)
+    )
+      return {
+        error: "Check each legal name, unique LEI checksum and eba_GA country.",
+        status: 422,
+      };
+    const r = this.register()!,
+      { contractRef, serviceCode, providerId } = v;
+    const matches = (x: Row) =>
+      x.contractRef === contractRef &&
+      x.serviceCode === serviceCode &&
+      x.providerId === providerId;
+    const lines = r.tables[ids[4]].filter(matches);
+    if (!lines.length)
+      return { error: "Service changed. Request a fresh link.", status: 409 };
+    const providers = r.tables[ids[10]];
+    for (const p of people) {
+      const existing = providers.find((x) => x.providerId === p.lei);
+      if (
+        existing &&
+        p.lei !== providerId &&
+        existing.legalName !== p.legalName
+      )
+        return {
+          error: "Provider identity conflict. Contact the register owner.",
+          status: 409,
+        };
+      if (!existing || p.lei === providerId) {
+        const record = {
+          providerId: p.lei,
+          idType: leiType,
+          legalName: p.legalName,
+          latinName: p.legalName,
+          country: p.country,
+          providerType: "eba_CT:x212",
+          parentId: (p === data && parentLei) || p.lei,
+          parentType: leiType,
+        };
+        if (existing) Object.assign(existing, record);
+        else providers.push(record);
+      }
+    }
+    for (const x of lines)
+      Object.assign(x, {
+        providerId: lei,
+        idType: leiType,
+        storage: yes,
+        locationOfDataStorage,
+        locationOfDataProcessing,
+      });
+    for (const x of r.tables[ids[13]].filter(matches))
+      Object.assign(x, { providerId: lei, idType: leiType });
+    if (
+      !r.tables[ids[4]].some(
+        (x) => x.contractRef === contractRef && x.providerId === providerId,
+      )
+    )
+      for (const x of r.tables[ids[7]])
+        if (x.contractRef === contractRef && x.providerId === providerId)
+          Object.assign(x, { providerId: lei, idType: leiType });
+    const previous = r.tables[ids[11]];
+    const removed = new Set([providerId]);
+    const same = (x: Row) =>
+      x.contractRef === contractRef && x.serviceCode === serviceCode;
+    for (const x of previous.filter(same).sort((a, b) => +a.rank - +b.rank))
+      if (removed.has(x.recipientId)) removed.add(x.providerId);
+    const chain = previous.filter(
+      (x) => !same(x) || !removed.has(x.providerId),
+    );
+    if (
+      chain.some((x) => same(x) && people.some((p) => p.lei === x.providerId))
+    )
+      return { error: "Supplier already belongs to this chain.", status: 409 };
+    r.tables[ids[11]] = chain.concat(
+      people.map((p, i) => ({
+        contractRef,
+        serviceCode,
+        providerId: p.lei,
+        idType: leiType,
+        rank: i ? "2" : "1",
+        recipientId: i ? lei : "",
+        recipientType: i ? leiType : "",
+      })),
+    );
+    return this.ctx.storage.transactionSync(() => {
+      this.put("register", r);
+      this.put(token.split(".")[0], { ...v, used: true });
+      return { ok: true } as const;
+    });
+  }
+}

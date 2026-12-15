@@ -1,0 +1,364 @@
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { env, exports } from "cloudflare:workers";
+import { Buffer } from "node:buffer";
+import { unzipSync, zipSync, strToU8, strFromU8 } from "fflate";
+import { ids, schemas, type Register } from "../src/templates";
+import { verify, validateLei, computeValidLei } from "../src/verifier";
+import { compile, hash } from "../src/compiler";
+import { validateZip } from "../src/zip";
+import { sample } from "../src/samples";
+import { routes } from "../src/pages";
+import { tools, versions } from "../src/mcp";
+import { shouldSkipOpsFetch, reportOps } from "../src/opsTelemetry";
+import { extract } from "../src/extract";
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.reject(Error("Network forbidden"))),
+  );
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+const call = (
+  p: string,
+  data?: unknown,
+  headers: Record<string, string> = {},
+) =>
+  exports.default.fetch(
+    "https://unit.test" + p,
+    data === undefined
+      ? { headers }
+      : {
+          method: "POST",
+          body: JSON.stringify(data),
+          headers: { "Content-Type": "application/json", ...headers },
+        },
+  );
+const rpc = async (method: string, params: any = {}) =>
+  (await call("/mcp", { jsonrpc: "2.0", id: 1, method, params })).json<any>();
+for (const i of [0, 1])
+  it("valid preset " + i, () => {
+    const r = verify(sample(i));
+    expect(r.errors).toEqual([]);
+    expect(r.passed).toBe(30);
+    expect(r.warnings).toEqual([]);
+  });
+it("broken preset", () =>
+  expect(verify(sample(2)).errors.map((x) => x.id)).toEqual(
+    expect.arrayContaining([
+      "DORA-10",
+      "DORA-14",
+      "DORA-16",
+      "DORA-22",
+      "DORA-25",
+    ]),
+  ));
+it("known LEI", () =>
+  expect(validateLei("5493001KJTIIGC8Y1R12").valid).toBe(true));
+it("expected digits", () =>
+  expect(validateLei("5493001KJTIIGC8Y1R13").expectedCheckDigits).toBe("12"));
+it("generated LEI", () =>
+  expect(computeValidLei("5493001KJTIIGC8Y1R")).toBe("5493001KJTIIGC8Y1R12"));
+it("format strict", () =>
+  expect(validateLei("5493001kjtiigc8y1r12").valid).toBe(false));
+it("reject invalid prefix", () =>
+  expect(() => computeValidLei("bad")).toThrow());
+const mutations: [number, (r: Register) => unknown][] = [
+  [3, (r) => (r.parameters.baseCurrency = "EUR")],
+  [3, (r) => (r.parameters.decimalsMonetary = "-3")],
+  [6, (r) => r.tables[ids[1]].push(r.tables[ids[1]][0])],
+  [7, (r) => (r.tables[ids[4]][0].startDate = "2026-02-29")],
+  [7, (r) => (r.parameters.refPeriod = "2026-01-01")],
+  [8, (r) => (r.tables[ids[3]][0].annualExpense = "€1,000")],
+  [9, (r) => (r.tables[ids[1]][0].entityLei = "bad")],
+  [10, (r) => (r.tables[ids[7]][0].providerId = "5493001KJTIIGC8Y1R13")],
+  [11, (r) => (r.tables[ids[0]][0].nca = "FAKE")],
+  [12, (r) => (r.tables[ids[1]][0].totalAssets = "0")],
+  [
+    13,
+    (r) =>
+      r.tables[ids[2]].push({
+        branchId: "A",
+        country: "eba_GA:IE",
+        headOfficeLei: "absent",
+      }),
+  ],
+  [14, (r) => (r.tables[ids[4]][0].storage = "true")],
+  [15, (r) => (r.tables[ids[3]][0].arrangementType = "eba_CO:x9")],
+  [16, (r) => (r.tables[ids[4]][0].noticePeriod = "-2")],
+  [16, (r) => (r.tables[ids[4]][0].providerId = "unknown")],
+  [
+    17,
+    (r) => r.tables[ids[5]].push({ contractRef: "ICT-1", linkedRef: "ICT-1" }),
+  ],
+  [18, (r) => r.tables[ids[6]].pop()],
+  [19, (r) => r.tables[ids[7]].pop()],
+  [20, (r) => (r.tables[ids[9]][0].indicator = "unknown")],
+  [21, (r) => (r.tables[ids[10]][0].legalName = " ")],
+  [22, (r) => (r.tables[ids[11]][3].rank = "3")],
+  [
+    22,
+    (r) => (r.tables[ids[11]][3].recipientId = r.tables[ids[11]][3].providerId),
+  ],
+  [22, (r) => r.tables[ids[11]].shift()],
+  [23, (r) => (r.tables[ids[4]][0].locationOfDataStorage = "DE")],
+  [24, (r) => (r.tables[ids[12]][0].rto = "-1")],
+  [25, (r) => r.tables[ids[13]].shift()],
+  [26, (r) => (r.tables[ids[13]][0].exitPlan = "")],
+  [27, (r) => r.tables[ids[14]].push({ code: "test", description: "" })],
+  [28, (r) => (r.tables[ids[3]][0].annualExpense = "999999")],
+  [29, (r) => (r.tables[ids[4]][0].noticePeriod = "")],
+];
+for (const [i, [num, mutate]] of mutations.entries())
+  it("DORA " + num + " mutation " + i, () => {
+    const r = sample();
+    mutate(r);
+    const v = verify(r);
+    expect((num >= 28 ? v.warnings : v.errors).map((x) => x.id)).toContain(
+      "DORA-" + String(num).padStart(2, "0"),
+    );
+  });
+it("30 baseline", () =>
+  expect(verify(sample()).baseline).toContain("deactivations"));
+it("old audit warns", () => {
+  const r = sample();
+  r.tables[ids[13]][0].lastAudit = "2024-12-31";
+  expect(verify(r).warnings[0].id).toBe("DORA-26");
+});
+const pkg = compile(sample()),
+  bytes = Buffer.from(pkg.base64, "base64");
+it("19 files and digest", () => {
+  expect(Object.keys(unzipSync(bytes))).toHaveLength(19);
+  expect(hash(bytes)).toBe(pkg.sha256);
+});
+it("roundtrip ZIP", () =>
+  expect(validateZip(bytes, pkg.filename).errors).toEqual([]));
+it("RFC quotes, Unicode and embedded newline", () => {
+  const r = sample(),
+    name = 'Müller, "A"\r\nBB';
+  r.tables[ids[0]][0].name = name;
+  const p = compile(r);
+  expect(
+    validateZip(Buffer.from(p.base64, "base64"), p.filename).register.tables[
+      ids[0]
+    ][0].name,
+  ).toBe(name);
+});
+it("all headers and indicators", () => {
+  const files = unzipSync(bytes);
+  for (const id of ids) {
+    const b = files["reports/" + id + ".csv"];
+    expect(b[0]).toBe(99);
+    expect(strFromU8(b).split("\r\n")[0]).toBe(
+      schemas[id].columns.map((x) => x.column).join(","),
+    );
+    expect(pkg.manifest.filingIndicators).toContain(
+      id.toUpperCase() + "," + !!sample().tables[id].length,
+    );
+  }
+});
+for (const [n, file, data] of [
+  [1, "reports/b_01.01.csv", "\ufeffbad"],
+  [2, "META-INF/reportPackage.json", "{}"],
+  [3, "reports/parameters.csv", "name,value"],
+  [4, "reports/b_99.01.csv", ""],
+  [4, "reports/FilingIndicators.csv", ""],
+  [6, "reports/b_01.02.csv", '"broken'],
+] as const)
+  it("reject corrupt " + file, () => {
+    const files = unzipSync(bytes);
+    files[file] = strToU8(data);
+    expect(
+      validateZip(zipSync(files), pkg.filename).errors.map((x) => x.id),
+    ).toContain("DORA-0" + n);
+  });
+it("5 filename", () =>
+  expect(validateZip(bytes, "bad.zip").errors[0].id).toBe("DORA-05"));
+it("non UTF8", () => {
+  const f = unzipSync(bytes);
+  f["reports/b_01.03.csv"] = new Uint8Array([255]);
+  expect(validateZip(zipSync(f), pkg.filename).errors[0].id).toBe("DORA-01");
+});
+it("CSV mapping", () =>
+  expect(
+    extract("contractRef;vendor;service\nR1;ABC;S01")?.tables[ids[10]][0]
+      .legalName,
+  ).toBe("ABC"));
+it("JSON extraction", async () =>
+  expect(
+    (
+      await (
+        await call("/api/extract", { text: JSON.stringify(sample()) })
+      ).json<any>()
+    ).valid,
+  ).toBe(true));
+it("export and download", async () => {
+  const result = await (
+    await call("/api/compile", sample(), { "cf-connecting-ip": "192.0.2.4" })
+  ).json<any>();
+  const res = await call(result.downloadUrl);
+  expect(hash(new Uint8Array(await res.arrayBuffer()))).toBe(result.sha256);
+});
+it("upload archive", async () => {
+  const res = await exports.default.fetch(
+    "https://unit.test/api/validate-zip?filename=" + pkg.filename,
+    { method: "POST", body: bytes },
+  );
+  expect((await res.json<any>()).valid).toBe(true);
+});
+it("error blocks export", async () =>
+  expect((await call("/api/compile", sample(2))).status).toBe(422));
+it("multi-entity plan", async () =>
+  expect((await call("/api/compile", sample(1))).status).toBe(402));
+it("quota concurrency", async () => {
+  const db = env.DORA_DO.getByName(crypto.randomUUID());
+  expect(
+    (
+      await Promise.all([1, 2, 3].map(() => db.reserve("compile", false)))
+    ).filter(Boolean),
+  ).toHaveLength(2);
+});
+it("AI quota", async () => {
+  const db = env.DORA_DO.getByName(crypto.randomUUID());
+  await db.reserve("ai", false);
+  await db.reserve("ai", false);
+  expect(await db.reserve("ai", false)).toBe(false);
+  expect(await db.reserve("ai", true)).toBe(true);
+});
+it("signed supplier workflow", async () => {
+  const register = sample(),
+    line = register.tables[ids[4]][0];
+  const invite = await (
+    await call("/api/invite", { register, ...line })
+  ).json<any>();
+  const path = new URL(invite.url).pathname;
+  expect((await call(path)).status).toBe(200);
+  expect(
+    (await call(path.slice(0, -1) + (path.endsWith("0") ? "1" : "0"))).status,
+  ).toBe(410);
+  const data = {
+    legalName: "Test GmbH",
+    lei: line.providerId,
+    country: "eba_GA:DE",
+    locationOfDataStorage: "eba_GA:DE",
+    locationOfDataProcessing: "eba_GA:IE",
+    subcontractors: [
+      {
+        legalName: "Sub",
+        lei: computeValidLei("123456789012345678"),
+        country: "eba_GA:NL",
+      },
+    ],
+  };
+  const api = "/api/v1" + path;
+  expect((await call(api, { ...data, lei: "bad" })).status).toBe(422);
+  expect((await call(api, data)).status).toBe(200);
+  expect((await call(api, data)).status).toBe(410);
+  const saved = await (
+    await call("/api/workspace", undefined, { "x-workspace": invite.owner })
+  ).json<Register>();
+  expect(saved.tables[ids[10]][0].legalName).toBe(data.legalName);
+  expect(saved.tables[ids[11]].at(-1)?.providerId).toBe(
+    data.subcontractors[0].lei,
+  );
+  expect(verify(saved).valid).toBe(true);
+});
+for (const protocolVersion of versions)
+  it(protocolVersion, async () =>
+    expect(
+      (await rpc("initialize", { protocolVersion })).result.protocolVersion,
+    ).toBe(protocolVersion),
+  );
+it("tool list", async () =>
+  expect((await rpc("tools/list")).result.tools).toHaveLength(4));
+it("ping", async () => expect((await rpc("ping")).result).toEqual({}));
+it("notifications", async () =>
+  expect(
+    (
+      await call("/mcp", {
+        jsonrpc: "2.0",
+        method: "notifications/initialized",
+      })
+    ).status,
+  ).toBe(202));
+it("GET not allowed", async () =>
+  expect((await call("/mcp")).status).toBe(405));
+for (const [i, t] of tools.entries())
+  it(String(t.name), async () => {
+    const res = await rpc("tools/call", {
+      name: t.name,
+      arguments: {
+        register: sample(),
+        lei: sample().tables[ids[0]][0].entityLei,
+        template: ids[0],
+      },
+    });
+    const data = res.result.structuredContent;
+    expect(data.proUpgrade).toBeTruthy();
+    expect([data.valid, data.base64, data.valid, data.columns][i]).toBeTruthy();
+  });
+for (const path of [
+  ...Object.keys(routes),
+  "/sitemap.xml",
+  "/llms.txt",
+  "/robots.txt",
+  "/.well-known/mcp.json",
+])
+  it(path, async () => {
+    const res = await call(path);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(await res.text()).toBeTruthy();
+  });
+it("badge", async () => {
+  const res = await call("/badge/demo.svg");
+  expect(res.headers.get("Content-Type")).toContain("image/svg+xml");
+  expect(await res.text()).toContain("30/30");
+});
+it("indexnow", async () => {
+  const k = "417190a388bb7aa90a71aec85e6e0eb7";
+  expect(await (await call("/" + k + ".txt")).text()).toBe(k);
+});
+it("no ops or sentry", async () => {
+  const request = new Request("https://dora.preps.in/", {
+    headers: { "x-ops-capture": "1" },
+  });
+  expect(shouldSkipOpsFetch(request)).toBe(true);
+  await reportOps(
+    {
+      app: "cleardora",
+      kind: "error",
+      route: "/",
+      errorName: "test",
+      message: "test",
+    },
+    request,
+  );
+  expect(fetch).not.toHaveBeenCalled();
+});
+it("recovery targets round up to hours and reimport as minutes", () => {
+  const files = unzipSync(bytes);
+  expect(strFromU8(files["reports/b_06.01.csv"])).toContain(",1,1,eba_ZZ:x793");
+  expect(validateZip(bytes, pkg.filename).register.tables[ids[12]][0].rpo).toBe(
+    "60",
+  );
+});
+it("accept JSON ZIP envelope", async () =>
+  expect((await (await call("/api/validate-zip", pkg)).json<any>()).valid).toBe(
+    true,
+  ));
+it("empty register cannot pass by omission", () => {
+  const r = sample();
+  for (const id of ids.slice(3)) r.tables[id] = [];
+  expect(verify(r).valid).toBe(false);
+});
+it("cross origin requests rejected", async () =>
+  expect(
+    (await call("/api/compile", sample(), { origin: "https://untrusted.test" }))
+      .status,
+  ).toBe(403));
+it("unpublished badge is unverified", async () =>
+  expect(
+    await (await call("/badge/5493001KJTIIGC8Y1R12.svg")).text(),
+  ).toContain("Unverified"));

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.nsangwan/cleardora",
+  "title": "ClearDORA",
+  "description": "Validate EU DORA Registers of Information (ITS 2024/2956), LEIs and compile EBA xBRL-CSV ZIPs.",
+  "version": "1.0.0",
+  "websiteUrl": "https://dora.preps.in",
+  "repository": {
+    "url": "https://github.com/nsangwan/cleardora",
+    "source": "github",
+    "id": "1497256899"
+  },
+  "remotes": [{ "type": "streamable-http", "url": "https://dora.preps.in/mcp" }]
+}

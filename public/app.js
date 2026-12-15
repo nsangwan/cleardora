@@ -1,0 +1,303 @@
+const $ = (id) => document.getElementById(id),
+  notice = (s) => ($("notice").textContent = s);
+function eventMetric(stage, cta) {
+  if (location.hostname === "dora.preps.in")
+    navigator.sendBeacon?.(
+      "https://ops.preps.in/v1/beacon",
+      JSON.stringify({
+        app: "cleardora",
+        kind: "funnel",
+        stage,
+        route: location.pathname,
+        cta,
+      }),
+    );
+}
+document
+  .querySelectorAll("[data-upgrade-cta]")
+  .forEach(
+    (a) =>
+      (a.onclick = () => eventMetric("upgrade_click", a.dataset.upgradeCta)),
+  );
+async function api(path, body, headers = {}) {
+  if (sessionStorage.license && !location.pathname.startsWith("/supplier/"))
+    headers.Authorization = "Bearer " + sessionStorage.license;
+  const response = await fetch(
+    "/api/" + path,
+    body === undefined
+      ? { headers }
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...headers },
+          body: body instanceof File ? body : JSON.stringify(body),
+        },
+  );
+  const data = await response.json();
+  if (data?.error) throw Error(data.error);
+  return data;
+}
+function action(id, fn) {
+  $(id).onclick = async (ev) => {
+    ev.preventDefault();
+    $(id).disabled = true;
+    notice("Working…");
+    try {
+      await fn();
+      if ($("notice").textContent === "Working…") notice("");
+    } catch (e) {
+      notice(e.message);
+    } finally {
+      $(id).disabled = false;
+    }
+  };
+}
+function checksum(input) {
+  input.oninput = async () => {
+    const lei = input.value.trim(),
+      r = await api("lei", { lei }, { "x-sample": "1" });
+    if (input.value.trim() === lei)
+      $("checksum").textContent = r.valid
+        ? "✓ Valid MOD 97-10 checksum"
+        : r.expectedCheckDigits
+          ? "Expected check digits " + r.expectedCheckDigits
+          : "Enter 20 uppercase characters.";
+  };
+}
+if ($("supplier")) {
+  const form = $("supplier");
+  checksum(form.elements.lei);
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    data.subcontractors = data.sub.trim()
+      ? data.sub
+          .trim()
+          .split("\n")
+          .map((s) => {
+            const [legalName, lei, country] = s.split("|").map((v) => v.trim());
+            return { legalName, lei, country };
+          })
+      : [];
+    try {
+      await api("v1" + location.pathname, data);
+      form.textContent = "Details submitted. This link is now locked.";
+    } catch (e) {
+      notice(e.message);
+    }
+  };
+}
+if ($("license"))
+  $("license").onsubmit = async (ev) => {
+    ev.preventDefault();
+    sessionStorage.license = ev.target.querySelector("input").value.trim();
+    try {
+      if ((await api("license", {})).pro)
+        return notice("Pro active for this session.");
+      delete sessionStorage.license;
+      notice("License unavailable. Contact hello@preps.in for activation.");
+    } catch (e) {
+      notice(e.message);
+    }
+  };
+if ($("preset")) {
+  let register,
+    isSample = true,
+    mode = "upload",
+    zip = null,
+    sequence = 0;
+  function tab(id) {
+    mode = id;
+    for (const pane of ["upload", "paste", "vendor"]) {
+      $(pane).hidden = pane !== id;
+      $(pane + "Tab").setAttribute("aria-pressed", String(pane === id));
+    }
+  }
+  for (const id of ["upload", "paste", "vendor"])
+    $(id + "Tab").onclick = () => tab(id);
+  function dirty() {
+    sequence++;
+    isSample = false;
+    zip = null;
+    $("compile").disabled = true;
+    $("download").replaceChildren();
+    $("source").textContent = "EDITED";
+    notice("Run verification to update results.");
+  }
+  $("editor").oninput = dirty;
+  function show(r) {
+    const t = register.tables,
+      lines = t["b_02.02"],
+      entities = t["b_01.02"].length,
+      contracts = t["b_02.01"].length;
+    $("editor").value = JSON.stringify(register, null, 2);
+    $("service").replaceChildren(
+      ...lines.map(
+        (v, i) => new Option(v.contractRef + " · " + v.serviceCode, i),
+      ),
+    );
+    $("source").textContent = isSample ? "SAMPLE" : zip ? "ZIP" : "REGISTER";
+    $("summary").innerHTML =
+      '<div class="score ' +
+      (r.valid ? "" : "bad") +
+      '"><b>' +
+      r.passed +
+      "/30</b><div><strong>" +
+      (r.valid ? "Preflight passed" : "Corrections needed") +
+      "</strong>" +
+      r.errors.length +
+      " errors · " +
+      r.warnings.length +
+      " warnings</div></div>";
+    for (const [name, val] of [
+      ["Reporting date", register.parameters.refPeriod],
+      ["Entities in scope", entities],
+      ["ICT contracts", contracts],
+    ]) {
+      const div = document.createElement("div"),
+        b = document.createElement("b");
+      div.className = "stat";
+      div.textContent = name;
+      b.textContent = val || "—";
+      div.append(b);
+      $("summary").append(div);
+    }
+    $("issues").replaceChildren();
+    for (const v of [...r.errors, ...r.warnings]) {
+      const el = document.createElement("div");
+      el.className = "problem " + (v.severity === "warning" ? "warn" : "");
+      el.textContent = [
+        v.id,
+        v.ebaRuleRef,
+        v.template,
+        v.row ? "row " + v.row : "",
+        v.field,
+        v.message,
+        v.fix,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      $("issues").append(el);
+    }
+    $("compile").disabled = !r.valid;
+    $("download").replaceChildren();
+    $("baseline").textContent = r.baseline;
+    $("checks").replaceChildren(
+      ...r.checks.map((x) => {
+        const el = document.createElement("div");
+        el.className = "stat";
+        el.textContent = x.id + " · " + x.ebaRuleRef + " · " + x.status;
+        return el;
+      }),
+    );
+    $("pitch").textContent =
+      (entities > 1 || contracts > 10
+        ? "This register needs Pro for export. "
+        : "Free includes two exports per month. ") +
+      "Pro unlocks consolidated entities, unlimited contracts, subcontractors and ZIPs, 100 AI extractions and a higher hosted MCP quota.";
+    notice("");
+    eventMetric(isSample ? "sample_run" : "real_run");
+  }
+  async function check() {
+    const seq = ++sequence;
+    $("compile").disabled = true;
+    const r = zip
+      ? await api(
+          "validate-zip?filename=" + encodeURIComponent(zip.name),
+          zip,
+          { "Content-Type": "application/zip" },
+        )
+      : !isSample
+        ? await api("extract", { text: $("editor").value, ai: $("ai").checked })
+        : await api("validate", register, { "x-sample": "1" });
+    if (seq !== sequence) return;
+    if (r.register) register = r.register;
+    show(r);
+  }
+  async function preset() {
+    const i = $("preset").selectedIndex,
+      seq = ++sequence;
+    $("compile").disabled = true;
+    const data = await api(
+      "sample?index=" + (i < 3 ? i : 0) + "&cc=" + ["", "", "", "IE", "LU"][i],
+    );
+    if (seq !== sequence) return;
+    register = data;
+    isSample = true;
+    zip = null;
+    $("file").value = "";
+    if ($("lei")) {
+      checksum($("lei"));
+      $("lei").value = register.tables["b_01.01"][0].entityLei;
+      $("lei").oninput();
+    }
+    await check();
+  }
+  $("preset").selectedIndex = location.pathname.startsWith("/dnb")
+    ? 1
+    : location.pathname.startsWith("/cbi")
+      ? 3
+      : location.pathname.startsWith("/cssf")
+        ? 4
+        : 0;
+  $("preset").onchange = () => preset().catch((e) => notice(e.message));
+  $("preset").onchange();
+  $("file").onchange = async (ev) => {
+    const file = ev.target.files[0];
+    if (!file) return;
+    dirty();
+    notice(file.name);
+    try {
+      if (file.size > 8388608) throw Error("Maximum 8 MiB");
+      if (/\.zip$/i.test(file.name)) zip = file;
+      else
+        $("editor").value = new TextDecoder("utf-8", {
+          fatal: true,
+          ignoreBOM: true,
+        }).decode(await file.arrayBuffer());
+      await check();
+    } catch (e) {
+      notice(e.message);
+    }
+  };
+  action("run", check);
+  action("compile", async () => {
+    const r = await api(
+      "compile",
+      { register, publishBadge: $("publish").checked },
+      isSample ? { "x-sample": "1" } : {},
+    );
+    const a = document.createElement("a");
+    a.href = r.downloadUrl;
+    a.download = r.filename;
+    a.textContent = "Download ZIP again";
+    $("download").replaceChildren(a, " · SHA-256 " + r.sha256);
+    a.click();
+  });
+  const owner = () =>
+    sessionStorage.owner ? { "x-workspace": sessionStorage.owner } : {};
+  action("invite", async () => {
+    const line = register.tables["b_02.02"][$("service").value];
+    if (!line) throw Error("Select a verified service line.");
+    const r = await api(
+      "invite",
+      {
+        register,
+        contractRef: line.contractRef,
+        serviceCode: line.serviceCode,
+      },
+      owner(),
+    );
+    sessionStorage.owner = r.owner;
+    $("link").hidden = false;
+    $("link").value = r.url;
+    $("link").select();
+    notice("Copy this private link. It expires in seven days.");
+  });
+  action("refresh", async () => {
+    if (!sessionStorage.owner) throw Error("Create a link first.");
+    const r = await api("workspace", undefined, owner());
+    dirty();
+    $("editor").value = JSON.stringify(r);
+    await check();
+  });
+}

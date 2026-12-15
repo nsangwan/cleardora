@@ -1,0 +1,17 @@
+{
+  "name": "cleardora",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "account_id": "ebab7ac149fc15a373ae1a6a7043f8c8",
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "ai": { "binding": "AI" },
+  "durable_objects": {
+    "bindings": [{ "name": "DORA_DO", "class_name": "DoraWorkspaceDO" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DoraWorkspaceDO"] }],
+  "vars": {
+    "SENTRY_DSN": "https://705b84095337618d7c57a44ad84a72b5@o4511750465650688.ingest.de.sentry.io/4512603742666832",
+    "POLAR_CHECKOUT_URL": "mailto:hello@preps.in?subject=ClearDORA%20Pro%20(%24149%2Fmo)%20Activation",
+  },
+}
