@@ -12,6 +12,8 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DoraWorkspaceDO"] }],
   "vars": {
     "SENTRY_DSN": "https://705b84095337618d7c57a44ad84a72b5@o4511750465650688.ingest.de.sentry.io/4512603742666832",
-    "POLAR_CHECKOUT_URL": "mailto:hello@preps.in?subject=ClearDORA%20Pro%20(%24149%2Fmo)%20Activation",
+    "POLAR_CHECKOUT_URL": "https://buy.polar.sh/polar_cl_NnpQJi8twMGRFuVQgc00G8zj0XcMu16e5Aiys11Saxo",
+    "POLAR_ORGANIZATION_ID": "2ac2e0b7-0186-4cc8-bf1c-108d1e3171ab",
+    "POLAR_BENEFIT_ID": "fcbebd2e-5391-4fff-93f0-134bded42c79",
   },
 }
