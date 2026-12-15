@@ -91,9 +91,10 @@ export function validateZip(bytes: Uint8Array, filename: string) {
   }
   function rows(name: string, cols: string[], num: number) {
     try {
-      const [head, ...body] = parse(
-        read("reports/" + name + ".csv"),
-      ) as string[][];
+      const before = problems.length;
+      const content = read("reports/" + name + ".csv");
+      if (problems.length !== before) return [];
+      const [head, ...body] = parse(content) as string[][];
       if (
         !head ||
         head.length !== cols.length ||
@@ -111,7 +112,7 @@ export function validateZip(bytes: Uint8Array, filename: string) {
           name,
           "header",
           "Missing file, invalid CSV or incorrect header in " + name + ".",
-          "Restore the exact header and consistent RFC 4180 rows.",
+          "Restore the exact header even for an empty table. Keep RFC 4180 rows aligned.",
         ),
       );
       if (num === 4 && files["reports/" + name + ".csv"])

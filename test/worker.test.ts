@@ -9,7 +9,7 @@ import { validateZip } from "../src/zip";
 import { sample } from "../src/samples";
 import { routes } from "../src/pages";
 import { tools, versions } from "../src/mcp";
-import { shouldSkipOpsFetch, reportOps } from "../src/opsTelemetry";
+import { runStage, shouldSkipOpsFetch, reportOps } from "../src/opsTelemetry";
 import { extract } from "../src/extract";
 beforeEach(() => {
   vi.stubGlobal(
@@ -197,6 +197,11 @@ it("export and download", async () => {
   const result = await (
     await call("/api/compile", sample(), { "cf-connecting-ip": "192.0.2.4" })
   ).json<any>();
+  expect(result.proUpgrade).toMatchObject({
+    url: env.POLAR_CHECKOUT_URL,
+    templateCount: 15,
+    errorCount: 0,
+  });
   const res = await call(result.downloadUrl);
   expect(hash(new Uint8Array(await res.arrayBuffer()))).toBe(result.sha256);
 });
@@ -306,6 +311,13 @@ for (const path of [
   "/.well-known/mcp.json",
 ])
   it(path, async () => {
+    expect(
+      (
+        await exports.default.fetch("https://unit.test" + path, {
+          method: "HEAD",
+        })
+      ).status,
+    ).toBe(200);
     const res = await call(path);
     expect(res.status).toBe(200);
     expect(res.headers.get("X-Frame-Options")).toBe("DENY");
@@ -362,3 +374,107 @@ it("unpublished badge is unverified", async () =>
   expect(
     await (await call("/badge/5493001KJTIIGC8Y1R12.svg")).text(),
   ).toContain("Unverified"));
+
+it("isolates LEI and rank issues and reports identical counts via REST and MCP", async () => {
+  const register = sample(3);
+  const result = await (
+    await call("/api/validate", register, { "x-sample": "1" })
+  ).json<any>();
+  expect(result.errors.map((e: { id: string }) => e.id)).toEqual([
+    "DORA-10",
+    "DORA-22",
+  ]);
+  expect(result.proUpgrade).toMatchObject({
+    url: env.POLAR_CHECKOUT_URL,
+    errorCount: 2,
+    templateCount: 15,
+  });
+  const response = await rpc("tools/call", {
+    name: "validate_dora_roi",
+    arguments: { register },
+  });
+  expect(response.result.structuredContent.proUpgrade).toEqual(
+    result.proUpgrade,
+  );
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("checks the sample ZIP before and after remediation", async () => {
+  for (const fixed of [0, 1]) {
+    const file = await (await call("/api/sample-zip?fixed=" + fixed)).json();
+    const result = await (
+      await call("/api/validate-zip", file, { "x-sample": "1" })
+    ).json<any>();
+    expect(
+      result.errors.map((e: { ebaRuleRef: string }) => e.ebaRuleRef),
+    ).toEqual(fixed ? [] : ["EBA-330", "EBA-808"]);
+    expect(result.proUpgrade.errorCount).toBe(result.errors.length);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("publishes every page in both discovery documents", async () => {
+  for (const path of ["/sitemap.xml", "/llms.txt"]) {
+    const body = await (await call(path)).text();
+    for (const route of Object.keys(routes))
+      expect(body).toContain("https://dora.preps.in" + route);
+  }
+});
+
+for (const [path, cc, nca] of [
+  ["/acpr-france-dora-xbrl-csv", "FR", "ACPR"],
+  ["/fma-austria-dora-register", "AT", "FMA"],
+  ["/fsma-belgium-dora-roi", "BE", "NBB"],
+]) {
+  it("loads a matching register on " + path, async () => {
+    expect(await (await call(path)).text()).toContain(
+      'data-default="' + cc + '"',
+    );
+    const register = await (
+      await call("/api/sample?cc=" + cc)
+    ).json<Register>();
+    expect(register.tables[ids[0]][0]).toMatchObject({
+      country: "eba_GA:" + cc,
+      nca,
+    });
+    expect(verify(register).errors).toEqual([]);
+  });
+}
+
+it("accepts FSMA as an alternative Belgian supervisor only", () => {
+  const be = sample(0, "BE"),
+    fr = sample(0, "FR");
+  be.tables[ids[0]][0].nca = fr.tables[ids[0]][0].nca = "FSMA";
+  expect(verify(be).valid).toBe(true);
+  expect(verify(fr).valid).toBe(false);
+});
+
+it("distinguishes live checks, examples and automatic LEI previews without network calls", async () => {
+  const origin = "https://dora.preps.in";
+  for (const path of [
+    "/api/validate",
+    "/api/validate-zip",
+    "/api/compile",
+    "/api/extract",
+    "/mcp",
+  ]) {
+    for (const sample of [true, false]) {
+      const req = new Request(origin + path, {
+        headers: { "x-sample": sample ? "1" : "0" },
+      });
+      const stage = runStage(req);
+      expect(stage).toBe(sample ? "sample_run" : "real_run");
+      if (stage)
+        await reportOps(
+          { app: "cleardora", kind: "funnel", stage, route: path },
+          req,
+        );
+    }
+  }
+  expect(
+    runStage(
+      new Request(origin + "/api/lei", { headers: { "x-preview": "1" } }),
+    ),
+  ).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+});

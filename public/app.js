@@ -14,10 +14,14 @@ function eventMetric(stage, cta) {
     );
 }
 document
-  .querySelectorAll("[data-upgrade-cta]")
+  .querySelectorAll("[data-upgrade-cta], [data-ops-upgrade]")
   .forEach(
     (a) =>
-      (a.onclick = () => eventMetric("upgrade_click", a.dataset.upgradeCta)),
+      (a.onclick = () =>
+        eventMetric(
+          "upgrade_click",
+          a.dataset.opsUpgrade ?? a.dataset.upgradeCta,
+        )),
   );
 async function api(path, body, headers = {}) {
   if (sessionStorage.license && !location.pathname.startsWith("/supplier/"))
@@ -33,12 +37,13 @@ async function api(path, body, headers = {}) {
         },
   );
   const data = await response.json();
-  if (data?.error) throw Error(data.error);
+  if (data?.error && !data.checks) throw Error(data.error);
   return data;
 }
-function action(id, fn) {
+function action(id, fn, current = () => 0) {
   $(id).onclick = async (ev) => {
     ev.preventDefault();
+    const started = current();
     $(id).disabled = true;
     notice("Working…");
     try {
@@ -47,14 +52,18 @@ function action(id, fn) {
     } catch (e) {
       notice(e.message);
     } finally {
-      $(id).disabled = false;
+      if (started === current()) $(id).disabled = false;
     }
   };
 }
 function checksum(input) {
-  input.oninput = async () => {
+  input.oninput = async (event) => {
     const lei = input.value.trim(),
-      r = await api("lei", { lei }, { "x-sample": "1" });
+      r = await api(
+        "lei",
+        { lei },
+        event && lei.length === 20 && $("lei") ? {} : { "x-preview": "1" },
+      );
     if (input.value.trim() === lei)
       $("checksum").textContent = r.valid
         ? "✓ Valid MOD 97-10 checksum"
@@ -114,7 +123,18 @@ if ($("preset")) {
   }
   for (const id of ["upload", "paste", "vendor"])
     $(id + "Tab").onclick = () => tab(id);
+  const examples = document.querySelectorAll("[data-example]");
+  function highlight(value) {
+    for (const button of examples)
+      button.setAttribute(
+        "aria-pressed",
+        String(button.dataset.example === value),
+      );
+  }
   function dirty() {
+    highlight("");
+    $("repair").hidden = true;
+    $("offer").hidden = true;
     sequence++;
     isSample = false;
     zip = null;
@@ -147,7 +167,8 @@ if ($("preset")) {
       r.errors.length +
       " errors · " +
       r.warnings.length +
-      " warnings</div></div>";
+      (r.warnings.length === 1 ? " warning" : " warnings") +
+      "</div></div>";
     for (const [name, val] of [
       ["Reporting date", register.parameters.refPeriod],
       ["Entities in scope", entities],
@@ -189,22 +210,40 @@ if ($("preset")) {
         return el;
       }),
     );
-    $("pitch").textContent =
-      (entities > 1 || contracts > 10
-        ? "This register needs Pro for export. "
-        : "Free includes two exports per month. ") +
-      "Pro unlocks consolidated entities, unlimited contracts, subcontractors and ZIPs, 100 AI extractions and a higher hosted MCP quota.";
+    offer(
+      r,
+      entities > 1 || contracts > 10
+        ? "Pro is required to export this register."
+        : "Free includes two ZIP builds per month.",
+    );
     notice("");
-    eventMetric(isSample ? "sample_run" : "real_run");
+  }
+  function offer(r, context) {
+    const plan = r.proUpgrade;
+    $("offer").hidden = !plan;
+    if (!plan) return;
+    $("upgrade").href = plan.url;
+    $("pitch").textContent =
+      plan.errorCount +
+      (plan.errorCount === 1 ? " error" : " errors") +
+      " in " +
+      plan.templateCount +
+      " templates checked. " +
+      context +
+      " " +
+      plan.benefits;
   }
   async function check() {
     const seq = ++sequence;
     $("compile").disabled = true;
     const r = zip
       ? await api(
-          "validate-zip?filename=" + encodeURIComponent(zip.name),
+          "validate-zip?filename=" +
+            encodeURIComponent(zip.name ?? zip.filename),
           zip,
-          { "Content-Type": "application/zip" },
+          isSample
+            ? { "x-sample": "1" }
+            : { "Content-Type": "application/zip" },
         )
       : !isSample
         ? await api("extract", { text: $("editor").value, ai: $("ai").checked })
@@ -213,33 +252,45 @@ if ($("preset")) {
     if (r.register) register = r.register;
     show(r);
   }
-  async function preset() {
-    const i = $("preset").selectedIndex,
+  async function preset(fixed = false) {
+    const value = $("preset").value,
       seq = ++sequence;
     $("compile").disabled = true;
-    const data = await api(
-      "sample?index=" + (i < 3 ? i : 0) + "&cc=" + ["", "", "", "IE", "LU"][i],
-    );
+    $("repair").hidden = true;
+    $("offer").hidden = true;
+    $("download").replaceChildren();
+    highlight(value);
+    const archive = value === "zip";
+    const path = archive
+      ? "sample-zip?fixed=" + Number(fixed)
+      : /^[A-Z]{2}$/.test(value)
+        ? "sample?cc=" + value
+        : "sample?index=" + value;
+    const data = await api(path);
     if (seq !== sequence) return;
-    register = data;
     isSample = true;
-    zip = null;
+    zip = archive ? data : null;
+    if (!archive) register = data;
     $("file").value = "";
+    await check();
+    if (seq + 1 !== sequence) return;
+    $("repair").hidden = !archive || fixed;
     if ($("lei")) {
       checksum($("lei"));
       $("lei").value = register.tables["b_01.01"][0].entityLei;
       $("lei").oninput();
     }
-    await check();
   }
-  $("preset").selectedIndex = location.pathname.startsWith("/dnb")
-    ? 1
-    : location.pathname.startsWith("/cbi")
-      ? 3
-      : location.pathname.startsWith("/cssf")
-        ? 4
-        : 0;
+  $("preset").value = $("preset").dataset.default;
   $("preset").onchange = () => preset().catch((e) => notice(e.message));
+  for (const button of examples)
+    button.onclick = async () => {
+      $("preset").value = button.dataset.example;
+      await $("preset").onchange();
+      if (matchMedia("(max-width: 760px)").matches)
+        document.querySelector(".result").scrollIntoView();
+    };
+  action("repair", () => preset(true));
   $("preset").onchange();
   $("file").onchange = async (ev) => {
     const file = ev.target.files[0];
@@ -260,19 +311,30 @@ if ($("preset")) {
     }
   };
   action("run", check);
-  action("compile", async () => {
-    const r = await api(
-      "compile",
-      { register, publishBadge: $("publish").checked },
-      isSample ? { "x-sample": "1" } : {},
-    );
-    const a = document.createElement("a");
-    a.href = r.downloadUrl;
-    a.download = r.filename;
-    a.textContent = "Download ZIP again";
-    $("download").replaceChildren(a, " · SHA-256 " + r.sha256);
-    a.click();
-  });
+  action(
+    "compile",
+    async () => {
+      const seq = sequence;
+      const r = await api(
+        "compile",
+        { register, publishBadge: $("publish").checked },
+        isSample ? { "x-sample": "1" } : {},
+      );
+      if (seq !== sequence) return;
+      if (!r.downloadUrl) {
+        show(r);
+        return notice(r.error || "Correct the register before compiling.");
+      }
+      offer(r, "ZIP built. Upgrade for recurring filings.");
+      const a = document.createElement("a");
+      a.href = r.downloadUrl;
+      a.download = r.filename;
+      a.textContent = "Download ZIP again";
+      $("download").replaceChildren(a, " · SHA-256 " + r.sha256);
+      a.click();
+    },
+    () => sequence,
+  );
   const owner = () =>
     sessionStorage.owner ? { "x-workspace": sessionStorage.owner } : {};
   action("invite", async () => {

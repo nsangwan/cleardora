@@ -17,6 +17,7 @@ export type OpsEventPayload =
       kind: "funnel";
       stage:
         | "pageview"
+        | "sample_run"
         | "real_run"
         | "mcp_call"
         | "upgrade_click"
@@ -193,6 +194,15 @@ async function reportSentryEvent(
     headers: { "Content-Type": "application/x-sentry-envelope" },
     body: envelopeBody,
   }).catch(() => {});
+}
+
+export function runStage(request: Request) {
+  if (
+    new URL(request.url).pathname === "/api/lei" &&
+    request.headers.get("x-preview") === "1"
+  )
+    return null;
+  return request.headers.get("x-sample") === "1" ? "sample_run" : "real_run";
 }
 
 export function shouldSkipOpsFetch(request?: Request): boolean {

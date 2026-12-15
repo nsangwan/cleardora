@@ -1,3 +1,4 @@
+import { proUpgrade } from "./upgrade";
 import { ids, schemas } from "./templates";
 import { validateLei } from "./lei";
 export const versions = ["2025-03-26", "2025-06-18", "2025-11-25"];
@@ -57,6 +58,7 @@ export const tools = [
 export async function mcp(
   body: any,
   pro: boolean,
+  checkout: string,
   quota: () => Promise<boolean>,
   run: (input: any, compile: boolean) => Promise<any>,
 ) {
@@ -104,15 +106,14 @@ export async function mcp(
   }
   const structuredContent = {
     ...data,
-    ...(pro
+    ...(pro || data.proUpgrade
       ? {}
       : {
-          proUpgrade: {
-            plan: "ClearDORA Pro ($149/mo)",
-            url: "https://dora.preps.in/pricing",
-            benefits:
-              "Unlimited consolidation and exports, 100 AI extractions and 10,000 hosted tool calls per month.",
-          },
+          proUpgrade: proUpgrade(
+            checkout,
+            data.error || data.valid === false ? 1 : 0,
+            i === 3 && !data.error ? 1 : 0,
+          ),
         }),
   };
   return reply({

@@ -1,4 +1,27 @@
 export const base = "https://dora.preps.in";
+const localPages: Record<string, { title: string; cc: string; intro: string }> =
+  {
+    "/acpr-france-dora-xbrl-csv": {
+      title: "ACPR OneGate France DORA RoI xBRL-CSV ZIP validator",
+      cc: "FR",
+      intro:
+        "Review the 31 December 2026 French sample or upload your OneGate ZIP. Check the FR filename, filing indicators and headers for empty tables before submission to ACPR.",
+    },
+    "/fma-austria-dora-register": {
+      title:
+        "FMA Austria Incoming Platform DORA Register of Information checker",
+      cc: "AT",
+      intro:
+        "Review a Vienna payment institution’s 31 December 2026 Informationsregister. Match ICT contracts to critical functions and trace subcontractor ranks before preparing your FMA Incoming Platform upload.",
+    },
+    "/fsma-belgium-dora-roi": {
+      title: "FSMA / NBB Belgium DORA RoI & LEI MOD 97-10 validator",
+      cc: "BE",
+      intro:
+        "Check Belgian entity and provider LEIs against MOD 97-10. The 31 December 2026 Brussels example uses NBB. Confirm your supervisor and filing channel before submitting to FSMA or NBB.",
+    },
+  };
+const advisory = "/b2b-advisory-api";
 export const routes: Record<string, string> = {
   "/": "EU DORA Register of Information Verifier & xBRL-CSV Compiler",
   "/dora-xbrl-csv-validator": "Free EBA 4.0 xBRL-CSV ZIP & CSV Validator",
@@ -7,6 +30,10 @@ export const routes: Record<string, string> = {
   "/cbi-ireland-dora-register": "Central Bank of Ireland DORA RoI Validator",
   "/cssf-luxembourg-dora-roi": "CSSF Luxembourg DORA xBRL-CSV Compiler",
   "/lei-mod97-checksum-validator": "ISO 17442 LEI MOD 97-10 Validator",
+  ...Object.fromEntries(
+    Object.entries(localPages).map(([path, config]) => [path, config.title]),
+  ),
+  [advisory]: "White-label DORA REST API & MCP for EU advisory teams",
   "/pricing": "Pricing",
   "/docs": "Documentation",
   "/privacy": "Privacy",
@@ -35,8 +62,11 @@ const supplier = `<form id="supplier" class="panel"><h2>ICT provider details</h2
 export function page(path: string, checkout: string, live: boolean) {
   const portal = path === "/supplier",
     title = routes[path] || "Secure supplier intake",
-    lei = path.startsWith("/lei-");
+    local = localPages[path],
+    lei = path.startsWith("/lei-") || local?.cc === "BE";
   const info: Record<string, string> = {
+    [advisory]: `<section class="panel"><h2>Prepare 10–100 financial entity filings for Q1 2027</h2><p>EU DORA law firms, Big-4 advisory teams and RegTechs can embed ClearDORA checks in a client portal and keep their own review and sign-off process.</p><ol><li>Send each client register to <code>POST /api/validate</code> or call <code>validate_dora_roi</code> via <code>/mcp</code>. Route errors by template, row and field.</li><li>Collect missing ICT details with zero-login supplier links. Keep independent clients separate and consolidate entities within each reporting group.</li><li>After review, use <code>POST /api/compile</code> or <code>compile_dora_xbrl_csv</code> to build a 15-template ZIP. Return the package and SHA-256 digest to the client for filing.</li></ol><a href="/docs">Explore the REST and MCP tools →</a></section>
+<div class="grid"><section class="panel"><h2>ClearDORA Pro ($149/mo)</h2><p>Flat monthly price for unlimited multi-entity ZIP builds, 100 AI extractions and 10,000 hosted MCP calls.</p><a href="${checkout}" data-upgrade-cta="advisory">Get Pro →</a></section><section class="panel"><h2>Multi-entity advisory license</h2><p>Discuss white-label use, client volumes and access for your practice. Include your expected filing count and integration needs.</p><a href="mailto:hello@preps.in?subject=ClearDORA%20advisory%20license">Contact the advisory team →</a></section></div>`,
     "/pricing": `<div class="grid"><section class="panel"><h2>Free · $0</h2><p>One entity, ten ICT contracts, unlimited preflight checks and supplier links. Two ZIP exports and two AI attempts per month per IP. 100 MCP calls per month.</p><a href="/">Try the verifier →</a></section><section class="panel"><h2>Pro · $149/month</h2><p>Unlimited entities, rows and exports. 100 AI extractions and 10,000 hosted MCP calls per month per license.</p><a href="${checkout}" data-upgrade-cta="pricing">Request activation →</a><form id="license"><label>Polar license<input type="password" required></label><button>Validate license</button><output id="notice"></output></form></section></div>`,
     "/docs": `<section class="panel"><h2>Prepare a register</h2><p>Load a fictional sample to inspect the JSON. Replace all sample values before use. Import one service per row with the <a href="/template.csv">CSV template</a>. The importer assumes standalone contracts, direct providers and signing parties. Review these assumptions and add assessments in JSON. AI results require human review.</p><h3>Reporting profile</h3><p>The 30 ClearDORA checks cover selected requirements. A green result means no blocking findings in this profile. Checks on structured input assume compiler-generated packaging. Dates use YYYY-MM-DD. Enter RTO and RPO in minutes. Exports round positive targets up to whole hours and preserve zero for undefined targets. ZIP imports convert hours to minutes. Compare spend in one currency. Sample service assignments are illustrative. Confirm service classifications, recovery units, supervisor and deadlines independently.</p><p>Exports use DORA010000, decimalsMonetary 0 and root-level META-INF and reports. The <a href="https://www.eba.europa.eu/activities/direct-supervision-and-oversight/digital-operational-resilience-act/preparation-dora-application">EBA sample</a> uses DORA010100, a wrapper directory and different precision. Check your portal before filing. The importer accepts eba_ZZ:S01–S19 and emits eba_TA codes. Use published branch and criticality members.</p><h3>API and MCP</h3><p>GET /api/sample returns the JSON for POST /api/validate and /api/compile. POST ZIP bytes to /api/validate-zip?filename=… . Connect via Streamable HTTP at https://dora.preps.in/mcp with optional Bearer license. <a href="/.well-known/mcp.json">Tool schemas</a></p></section>`,
     "/terms":
@@ -45,25 +75,34 @@ export function page(path: string, checkout: string, live: boolean) {
       '<section class="panel">Cloudflare processes registers and stores compiled ZIPs for 24 hours. Anyone with the download link can read that package. Invitations save the register and supplier answers in SQLite until replaced or deletion is requested. Supplier links expire after seven days. The workspace key and license stay in this browser session. AI runs only when selected for unstructured input. Polar validates configured licenses. Usage limits use hashed network or license identifiers. Analytics and error services receive events and rule messages. Optional badges publicly associate an LEI with a self-submitted preflight result. Contact hello@preps.in for deletion.</section>',
   };
   const heading = path === "/" ? "DORA register verifier" : title;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} | ClearDORA</title><meta name="description" content="${title}. Check 15 RoI templates, verify LEIs and prepare an EBA 4.0 xBRL-CSV ZIP.">${portal ? '<meta name="robots" content="noindex,nofollow">' : '<link rel="canonical" href="' + base + path + '">'}<link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css"><script defer src="/metrics.js"></script>${live ? '<script defer src="https://ops.preps.in/beacon.js" data-app="cleardora"></script>' : ""}<script defer src="/app.js"></script></head><body><header><nav><a class="brand" href="/"><img src="/logo.png" width="30" height="30" alt="">ClearDORA</a>${portal ? "" : '<a href="/">Verifier</a><a href="/lei-mod97-checksum-validator">LEI check</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a class="prolink" href="/pricing" data-upgrade-cta="nav">Get Pro ↗</a>'}</nav></header><main><div class="hero"><div><small>EU DORA &nbsp; / &nbsp; EBA FRAMEWORK 4.0</small><h1>${heading}</h1>${portal || info[path] ? "" : "<p>Check 15 Register of Information templates against 30 rules and compile your xBRL-CSV filing package.</p>"}</div><img width="240" height="160" alt="" src="/dora-shield.svg"></div>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} | ClearDORA</title><meta name="description" content="${title}. Check 15 RoI templates, verify LEIs and prepare an EBA 4.0 xBRL-CSV ZIP.">${portal ? '<meta name="robots" content="noindex,nofollow">' : '<link rel="canonical" href="' + base + path + '">'}<link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css"><script defer src="/metrics.js"></script>${live ? '<script defer src="https://ops.preps.in/beacon.js" data-app="cleardora"></script>' : ""}<script defer src="/app.js"></script></head><body><header><nav><a class="brand" href="/"><img src="/logo.png" width="30" height="30" alt="">ClearDORA</a>${portal ? "" : '<a href="/">Verifier</a><a href="/lei-mod97-checksum-validator">LEI check</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a class="prolink" href="/pricing" data-upgrade-cta="nav">Get Pro ↗</a>'}</nav></header><main><div class="hero"><div><small>EU DORA &nbsp; / &nbsp; EBA FRAMEWORK 4.0</small><h1>${heading}</h1>${local ? `<p>${local.intro}</p>` : portal || info[path] ? "" : "<p>Check 15 Register of Information templates against 30 rules and compile your xBRL-CSV filing package.</p>"}</div><img width="240" height="160" alt="" src="/dora-shield.svg"></div>
 ${
   portal
     ? supplier
     : info[path] ||
       `${lei ? '<section class="panel"><label>Legal Entity Identifier<input id="lei" maxlength="20"></label><output id="checksum"></output></section>' : ""}
+${
+  path === "/"
+    ? `<div class="examples" role="group" aria-label="Run a live example">
+<button data-example="1">Valid multi-entity financial group<span>15 templates · EBA 4.0 ready</span></button>
+<button data-example="3">Broken LEI &amp; subcontractor chain<span>MOD 97-10 · b_05.02 rank errors</span></button>
+<button data-example="zip">Empty-table header &amp; UTF-8 BOM<span>Fix Rule 808 and recheck the ZIP</span></button>
+</div>`
+    : ""
+}
 <div class="grid">
-<section class="panel"><h2>Register input</h2><label for="preset">Sample register</label><select id="preset"><option>Berlin Payment Institution · DE</option><option>Amsterdam MiCA CASP · NL</option><option>Broken spreadsheet draft</option><option>Dublin Payments · IE</option><option>Luxembourg Payments · LU</option></select>
+<section class="panel"><h2>Register input</h2><label for="preset">Sample register</label><select id="preset" data-default="${local?.cc ?? (path.startsWith("/dnb") ? "1" : path.startsWith("/cbi") ? "IE" : path.startsWith("/cssf") ? "LU" : "0")}"><option value="0">Berlin Payment Institution · DE</option><option value="1">Amsterdam MiCA CASP · NL group</option><option value="3">Broken LEI and rank chain</option><option value="2">Broken spreadsheet draft</option><option value="zip">Empty header and BOM · ZIP</option><option value="IE">Dublin Payments · IE</option><option value="LU">Luxembourg Payments · LU</option><option value="FR">Paris Paiements · FR</option><option value="AT">Wien Zahlungsdienste · AT</option><option value="BE">Brussels Payments · BE</option></select>
 <div class="tabs"><button id="uploadTab" aria-pressed="true">Upload file</button><button id="pasteTab">Paste or edit</button><button id="vendorTab">Supplier link</button></div>
 <div id="upload"><label id="drop"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V3m-6 6 6-6 6 6M4 14v5q0 2 2 2h12q2 0 2-2v-5"/></svg><b>Drop a register here or <u>browse</u></b>ZIP, CSV or JSON · up to 8 MiB<input type="file" accept=".zip,.csv,.json" id="file"></label><a href="/template.csv" download>↓ Download CSV template</a></div>
 <div id="paste" hidden><textarea id="editor" aria-label="Register JSON, contract CSV or text" spellcheck="false"></textarea><label><input id="ai" type="checkbox"> Use Workers AI for unstructured text</label></div>
 <div id="vendor" hidden><label>Contract and service<select id="service"></select></label><button id="invite">Create single-use link</button><input aria-label="Invitation URL" readonly id="link" hidden><button id="refresh" class="secondary">Load supplier answers</button></div>
 <button id="run">Run verification →</button><output id="notice" role="status"></output></section>
-<section class="panel result"><div class="between"><h2>Verification results</h2><small id="source">SAMPLE</small></div><div id="summary" aria-live="polite"></div><div id="issues"></div>
+<section class="panel result"><div class="between"><h2>Verification results</h2><small id="source">SAMPLE</small></div><div id="summary" aria-live="polite"></div><div id="issues"></div><button id="repair" hidden>Restore the header, remove BOM &amp; recheck</button>
 <button id="compile" disabled>↓ Compile xBRL-CSV ZIP</button><label><input type="checkbox" id="publish"> Publish a public LEI badge on export</label><div id="download"></div>
-<div class="upsell"><a href="/pricing" data-upgrade-cta="post-run-result">ClearDORA Pro · $149/mo ↗</a><p id="pitch"></p></div></section></div>
+<div class="upsell" id="offer" hidden><a id="upgrade" href="${checkout}" data-ops-upgrade="post-run-result">ClearDORA Pro ($149/mo) ↗</a><p id="pitch"></p></div></section></div>
 <details class="panel"><summary>All 30 checks and reporting scope</summary><p id="baseline"></p><div id="checks"></div></details>`
 }
-<footer>Technical EBA 4.0 xBRL-CSV compilation and pre-filing verification only. Confirm NCA portal rules with BaFin/DNB/CBI/CSSF and your compliance officer. No legal advice.<div>${Object.entries(
+<footer>Technical EBA 4.0 xBRL-CSV compilation and pre-filing verification only. Confirm NCA portal rules with your supervisor and your compliance officer. No legal advice.<div>${Object.entries(
     routes,
   )
     .slice(1)

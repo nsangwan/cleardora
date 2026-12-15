@@ -5,11 +5,17 @@ import { compile, hash } from "./compiler";
 import { verify, validateLei } from "./verifier";
 import { validateZip, decode, encodingIssue } from "./zip";
 import { ids, normalize, type Row } from "./templates";
-import { sample } from "./samples";
+import { proUpgrade } from "./upgrade";
+import { sample, sampleZip } from "./samples";
 import { extract } from "./extract";
 import { mcp, versions, serverInfo, tools } from "./mcp";
 import { routes, page, badge, base } from "./pages";
-import { emitOps, OPS_APP as app, sanitizeOpsMessage } from "./opsTelemetry";
+import {
+  runStage,
+  emitOps,
+  OPS_APP as app,
+  sanitizeOpsMessage,
+} from "./opsTelemetry";
 type Bindings = Env & {
   POLAR_BENEFIT_ID?: string;
   POLAR_ORGANIZATION_ID?: string;
@@ -111,11 +117,15 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         url: base + "/mcp",
         tools,
       });
+    if (path === "/api/sample-zip")
+      return json(sampleZip(url.searchParams.get("fixed") === "1"));
     if (path === "/api/sample")
       return json(
         sample(
           Number(url.searchParams.get("index") || 0),
-          ["IE", "LU"].includes(url.searchParams.get("cc") || "")
+          ["IE", "LU", "FR", "AT", "BE"].includes(
+            url.searchParams.get("cc") || "",
+          )
             ? url.searchParams.get("cc")!
             : undefined,
         ),
@@ -176,8 +186,10 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           ? path.slice(5)
           : "other");
   function track(result: { errors: { id: string; message: string }[] }) {
-    if (req.headers.get("x-sample") === "1") return;
-    emitOps(ctx, req, { app, route, kind: "funnel", stage: "real_run" });
+    const stage = runStage(req);
+    if (!stage) return;
+    emitOps(ctx, req, { app, route, kind: "funnel", stage });
+    if (stage === "sample_run") return;
     const first = result.errors[0];
     if (first)
       emitOps(ctx, req, {
@@ -188,6 +200,18 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         rule: first.id,
         message: sanitizeOpsMessage(first.message),
       });
+  }
+  const license =
+    req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+  const pro = path !== "/api/lei" && (await licensed(env, license));
+  function report<T extends ReturnType<typeof verify>>(result: T) {
+    track(result);
+    return pro
+      ? result
+      : {
+          ...result,
+          proUpgrade: proUpgrade(env.POLAR_CHECKOUT_URL, result.errors.length),
+        };
   }
   if (path === "/api/validate-zip") {
     let archive = bytes,
@@ -209,8 +233,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       filename = data.filename;
     }
     const result = validateZip(archive, filename);
-    track(result);
-    return json(result);
+    return json(report(result));
   }
   let body: any;
   try {
@@ -228,9 +251,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         error: { code: -32700, message: "Parse error" },
       });
     if (path === "/api/extract") {
-      const result = verify(normalize({}), [encodingIssue("CSV")]);
-      track(result);
-      return json(result);
+      const register = normalize({});
+      const result = { register, ...verify(register, [encodingIssue("CSV")]) };
+      return json(report(result));
     }
     return fail("Invalid UTF-8 or JSON");
   }
@@ -250,9 +273,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     });
     return json(check);
   }
-  const license =
-    req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
-  const pro = await licensed(env, license);
+
   if (path === "/api/license") return json({ pro });
   const meter = db(
     "usage:" +
@@ -260,8 +281,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   );
   async function run(raw: any, exportZip: boolean) {
     const register = normalize(raw),
-      result = verify(register);
-    track(result);
+      result = report(verify(register));
     if (!exportZip || !result.valid) return result;
     if (
       !pro &&
@@ -291,7 +311,13 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   if (path === "/mcp") {
     if (body?.method === "tools/call")
       emitOps(ctx, req, { app, kind: "funnel", stage: "mcp_call", route });
-    return mcp(body, pro, () => meter.reserve("mcp", pro), run);
+    return mcp(
+      body,
+      pro,
+      env.POLAR_CHECKOUT_URL,
+      () => meter.reserve("mcp", pro),
+      run,
+    );
   }
   if (path === "/api/validate" || path === "/api/compile") {
     const result = await run(body.register ?? body, path === "/api/compile");
@@ -325,9 +351,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     const text =
       typeof body === "string" ? body : (body.text ?? JSON.stringify(body));
     if (text.startsWith("\uFEFF")) {
-      const result = verify(normalize({}), [encodingIssue("CSV")]);
-      track(result);
-      return json(result);
+      const register = normalize({});
+      const result = { register, ...verify(register, [encodingIssue("CSV")]) };
+      return json(report(result));
     }
     let register = extract(text);
     if (!register && body.ai === true) {
@@ -354,8 +380,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       return fail(
         "Use the CSV template or register JSON, or enable AI for plain text.",
       );
-    const result = verify(register);
-    track(result);
+    const result = report(verify(register));
     return json({ ...result, register });
   }
   return fail("Not found", 404);

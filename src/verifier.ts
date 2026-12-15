@@ -230,6 +230,7 @@ export function verify(input: Register, initial: Issue[] = []) {
     !entityType(root.entityType) ||
     ![
       authorities[root.country.slice(7)]?.toLowerCase(),
+      ...(root.country === "eba_GA:BE" ? ["fsma"] : []),
       "ecb",
       "esma",
     ].includes(root.nca.toLowerCase())

@@ -1,3 +1,6 @@
+import { Buffer } from "node:buffer";
+import { unzipSync, zipSync } from "fflate";
+import { compile } from "./compiler";
 import { computeValidLei } from "./lei";
 import {
   ids,
@@ -69,7 +72,13 @@ export function sample(index = 0, cc = index === 1 ? "NL" : "DE"): Register {
         ? "Dublin Payments Ltd"
         : cc === "LU"
           ? "Lux Payments SA"
-          : "Berlin Payments GmbH",
+          : ((
+              {
+                FR: "Paris Paiements SAS",
+                AT: "Wien Zahlungsdienste GmbH",
+                BE: "Brussels Payments SA",
+              } as Row
+            )[cc] ?? "Berlin Payments GmbH"),
     entityType: group ? "eba_CT:x303" : "eba_CT:x300",
   };
   a.push({ ...entity, nca: authorities[cc], refPeriod });
@@ -186,6 +195,11 @@ export function sample(index = 0, cc = index === 1 ? "NL" : "DE"): Register {
       recipientType: idType,
       providerId: lei(13),
     });
+  if (index === 3) {
+    k[3].alternateId = lei(14).slice(0, -2) + "00";
+    k[3].alternateType = idType;
+    l[3].rank = "3";
+  }
   if (index === 2) {
     a[0].entityLei = entityLei.slice(0, -2) + "00";
     a[0].country = "DE";
@@ -194,4 +208,15 @@ export function sample(index = 0, cc = index === 1 ? "NL" : "DE"): Register {
     e[0].endDate = "2024-02-01";
   }
   return normalize(r);
+}
+
+// Damage only empty templates so both faults can be corrected without losing rows.
+export function sampleZip(fixed: boolean) {
+  const { filename, base64 } = compile(sample());
+  if (fixed) return { filename, base64 };
+  const files = unzipSync(Buffer.from(base64, "base64"));
+  delete files["reports/b_01.03.csv"];
+  const path = "reports/b_02.03.csv";
+  files[path] = new Uint8Array([239, 187, 191, ...files[path]]);
+  return { filename, base64: Buffer.from(zipSync(files)).toString("base64") };
 }
