@@ -12,41 +12,133 @@ function isInternal() {
     return false;
   }
 }
+const BILLING_CURRENCIES = ["EUR", "GBP", "USD", "CAD"];
 document.addEventListener(
   "click",
   (event) => {
-    if (location.hostname !== "dora.pistacks.com") return;
     const link = event.target?.closest?.(
       '[data-upgrade-cta], [data-ops-upgrade], .upgrade, a[href*="buy.polar.sh"], a[href*="/pricing"]',
     );
     if (!link) return;
-    const context =
-      link.dataset.upgradeCta ||
-      link.dataset.opsUpgrade ||
-      link.getAttribute("href") ||
-      link.textContent.trim() ||
-      "upgrade";
-    const url = "https://ops.pistacks.com/v1/beacon";
-    const body = JSON.stringify({
-      app: "cleardora",
-      kind: "funnel",
-      stage: "upgrade_click",
-      route: location.pathname,
-      context: context.slice(0, 120),
-      isInternal: isInternal(),
-    });
-    if (!navigator.sendBeacon?.(url, body))
-      fetch(url, {
-        method: "POST",
-        body,
-        credentials: "omit",
-        keepalive: true,
-        mode: "no-cors",
-      }).catch(() => {});
     event.clearDoraUpgradeSent = true;
+    if (link.tagName === "SUMMARY" && link.parentElement?.open) return;
+    const source = (
+      link.dataset?.upgradeCta ||
+      link.dataset?.opsUpgrade ||
+      link.getAttribute?.("href") ||
+      link.textContent?.trim() ||
+      "upgrade"
+    ).slice(0, 80);
+    const tier = link.dataset?.upgradeTier || "pro";
+    const payload = { action: "upgrade_click", tier, source };
+    const currency = $("lead-currency")?.value;
+    if (currency && BILLING_CURRENCIES.includes(currency))
+      payload.currency = currency;
+    const headers = { "Content-Type": "application/json" };
+    if (isInternal()) headers["X-PiStack-Internal"] = "1";
+    fetch("/api/v1/intent", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+      keepalive: true,
+    }).catch(() => {});
   },
   true,
 );
+if ($("checkout-success-banner")) {
+  const banner = $("checkout-success-banner");
+  const dismiss = $("checkout-success-dismiss");
+  if (dismiss) dismiss.onclick = () => (banner.hidden = true);
+  if (
+    typeof location !== "undefined" &&
+    new URLSearchParams(location.search).get("checkout") === "success"
+  ) {
+    banner.hidden = false;
+    $("license")?.querySelector?.("input")?.focus?.();
+  }
+}
+let configLoaded = false;
+function hydrateConversionConfig() {
+  if (configLoaded || typeof fetch !== "function") return;
+  configLoaded = true;
+  Promise.resolve(fetch("/api/v1/config"))
+    .then((resp) => (resp && resp.ok ? resp.json() : null))
+    .then((cfg) => {
+      if (!cfg) return;
+      const checkoutUrl = cfg.checkout?.pro || cfg.polarCheckoutUrl;
+      if ($("upgrade") && typeof checkoutUrl === "string")
+        $("upgrade").href = checkoutUrl;
+      const currencyEl = $("lead-currency");
+      if (
+        currencyEl &&
+        Array.isArray(cfg.currencies) &&
+        cfg.currencies.length > 0 &&
+        typeof currencyEl.replaceChildren === "function"
+      ) {
+        const current = currencyEl.value;
+        currencyEl.replaceChildren(
+          ...cfg.currencies.map((ccy) => new Option(ccy, ccy)),
+        );
+        if (cfg.currencies.includes(current)) currencyEl.value = current;
+      }
+    })
+    .catch(() => {});
+}
+if ($("wise-invoice-form")) {
+  const leadForm = $("wise-invoice-form");
+  const leadStatus = $("lead-status");
+  const leadSubmit = $("lead-submit");
+  if (!$("preset")) hydrateConversionConfig();
+  leadForm.onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (leadSubmit?.disabled) return;
+    if (leadSubmit) leadSubmit.disabled = true;
+    if (leadStatus) leadStatus.textContent = "Sending invoice request…";
+    try {
+      const fd = new FormData(leadForm);
+      const headers = { "Content-Type": "application/json" };
+      if (isInternal()) headers["X-PiStack-Internal"] = "1";
+      const resp = await fetch("/api/v1/lead", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          email: String(fd.get("email") || "").trim(),
+          company: String(fd.get("company") || "").trim(),
+          plan: String(fd.get("plan") || "pro"),
+          currency: String(fd.get("currency") || "EUR"),
+          notes: String(fd.get("notes") || "").trim(),
+          website: String(fd.get("website") || ""),
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data.ok) {
+        if (data.delivered && typeof leadForm.reset === "function")
+          leadForm.reset();
+        if (leadStatus)
+          leadStatus.textContent = data.nextSteps || "Invoice request received.";
+        return;
+      }
+      if (leadStatus) {
+        leadStatus.textContent =
+          data.error ||
+          "Could not submit invoice request. Check your entries.";
+        if (data.mailtoHref) {
+          leadStatus.append(" ");
+          const a = document.createElement("a");
+          a.href = data.mailtoHref;
+          a.textContent = "Open pre-filled email to nitin@pistacks.com";
+          leadStatus.append(a);
+        }
+      }
+    } catch {
+      if (leadStatus)
+        leadStatus.textContent =
+          "Network error sending request. Email nitin@pistacks.com directly.";
+    } finally {
+      if (leadSubmit) leadSubmit.disabled = false;
+    }
+  };
+}
 async function api(path, body, headers = {}) {
   if (sessionStorage.license && !location.pathname.startsWith("/supplier/"))
     headers.Authorization = "Bearer " + sessionStorage.license;
@@ -245,11 +337,13 @@ if ($("preset")) {
     );
     notice("");
   }
-  function offer(r, context) {
+  function offer(r, context, cta = "post_run_pro") {
     const plan = r.proUpgrade;
     $("offer").hidden = !plan;
     if (!plan) return;
+    hydrateConversionConfig();
     $("upgrade").href = plan.url;
+    if ($("upgrade").dataset) $("upgrade").dataset.upgradeCta = cta;
     $("pitch").textContent = context;
   }
   async function check() {
@@ -344,7 +438,11 @@ if ($("preset")) {
         show(r);
         return notice(r.error || "Correct the register before compiling.");
       }
-      offer(r, "ZIP built. Get unlimited exports for recurring filings.");
+      offer(
+        r,
+        "ZIP built. Get unlimited exports for recurring filings.",
+        "post_export_pro",
+      );
       const a = document.createElement("a");
       a.href = r.downloadUrl;
       a.download = r.filename;

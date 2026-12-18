@@ -6,9 +6,9 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it("sends one labeled event per delegated click and preserves standalone shared events", async () => {
+it("sends one /api/v1/intent call per delegated click, suppresses duplicate beacon, and preserves standalone shared events", async () => {
   const listeners = [];
-  const post = vi.fn(async () => {});
+  const post = vi.fn(async () => Response.json({ ok: true }));
   vi.stubGlobal("fetch", post);
   vi.stubGlobal("navigator", {});
   vi.stubGlobal("location", new URL("https://dora.pistacks.com/docs"));
@@ -23,18 +23,23 @@ it("sends one labeled event per delegated click and preserves standalone shared 
   });
   await import("../public/metrics.js");
   await import("../public/app.js");
-  const url = "https://ops.pistacks.com/v1/beacon";
+  const beaconUrl = "https://ops.pistacks.com/v1/beacon";
   function shared(stage) {
     navigator.sendBeacon(
-      url,
+      beaconUrl,
       new Blob([JSON.stringify({ stage })], { type: "application/json" }),
     );
   }
-  function click(selector, dataset = {}, href = "", overlap = true) {
+  function click(selector, dataset = {}, href = "", overlap = true, extra = {}) {
     const target = {
       closest: (query) =>
         query.split(", ").includes(selector)
-          ? { dataset, getAttribute: () => href, textContent: "Upgrade" }
+          ? {
+              dataset,
+              getAttribute: () => href,
+              textContent: "Upgrade",
+              ...extra,
+            }
           : null,
     };
     const event = { target, eventPhase: 1 };
@@ -45,44 +50,78 @@ it("sends one labeled event per delegated click and preserves standalone shared 
   }
   click(
     "[data-upgrade-cta]",
-    { upgradeCta: "post_run_pro" },
+    { upgradeCta: "post_run_pro", upgradeTier: "pro" },
     "https://buy.polar.sh/test",
   );
   click("[data-ops-upgrade]", { opsUpgrade: "legacy" });
   click(".upgrade", {}, "", false);
   click('a[href*="/pricing"]', {}, "/pricing");
+  // Closing an already-open Wise <details> summary should not emit an intent or beacon
+  click(
+    "[data-upgrade-cta]",
+    { upgradeCta: "wise_invoice_toggle", upgradeTier: "wise_invoice" },
+    "",
+    true,
+    { tagName: "SUMMARY", parentElement: { open: true } },
+  );
   navigator.webdriver = true;
   click('a[href*="buy.polar.sh"]', {}, "https://buy.polar.sh/test");
   click("unrelated", {}, "", false);
   shared("upgrade_click");
   shared("pageview");
+
   await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(7));
-  const bodies = post.mock.calls.map(([endpoint, options]) => {
-    expect(endpoint).toBe(url);
-    expect(options).toMatchObject({ credentials: "omit", keepalive: true });
-    return JSON.parse(options.body);
-  });
-  expect(bodies).toEqual([
-    ...[
-      "post_run_pro",
-      "legacy",
-      "Upgrade",
-      "/pricing",
-      "https://buy.polar.sh/test",
-    ].map((context, index) => ({
-      app: "cleardora",
-      kind: "funnel",
-      stage: "upgrade_click",
-      route: "/docs",
-      context,
-      isInternal: index === 4,
+
+  const intentCalls = post.mock.calls.filter(([ep]) => ep === "/api/v1/intent");
+  const beaconCalls = post.mock.calls.filter(([ep]) => ep === beaconUrl);
+  expect(intentCalls).toHaveLength(5);
+  expect(beaconCalls).toHaveLength(2);
+
+  expect(
+    intentCalls.map(([, options]) => ({
+      body: JSON.parse(options.body),
+      internal: options.headers["X-PiStack-Internal"] === "1",
+      keepalive: options.keepalive,
     })),
+  ).toEqual([
+    {
+      body: { action: "upgrade_click", tier: "pro", source: "post_run_pro" },
+      internal: false,
+      keepalive: true,
+    },
+    {
+      body: { action: "upgrade_click", tier: "pro", source: "legacy" },
+      internal: false,
+      keepalive: true,
+    },
+    {
+      body: { action: "upgrade_click", tier: "pro", source: "Upgrade" },
+      internal: false,
+      keepalive: true,
+    },
+    {
+      body: { action: "upgrade_click", tier: "pro", source: "/pricing" },
+      internal: false,
+      keepalive: true,
+    },
+    {
+      body: {
+        action: "upgrade_click",
+        tier: "pro",
+        source: "https://buy.polar.sh/test",
+      },
+      internal: true,
+      keepalive: true,
+    },
+  ]);
+
+  expect(beaconCalls.map(([, options]) => JSON.parse(options.body))).toEqual([
     { stage: "upgrade_click" },
     { stage: "pageview" },
   ]);
 });
 
-it("offers Polar Pro in the result panel after verification and compilation", async () => {
+it("offers Polar Pro and Wise B2B invoice in the result panel after verification and compilation", async () => {
   const html = await (
     await exports.default.fetch("https://dora.pistacks.com/")
   ).text();
@@ -92,6 +131,8 @@ it("offers Polar Pro in the result panel after verification and compilation", as
   expect(html).toContain("Upgrade to Pro · $149/mo");
   expect(html).toContain("multi-entity xBRL-CSV ZIPs for NCA filing");
   expect(html).toContain("API key");
+  expect(html).toContain('id="checkout-success-banner"');
+  expect(html).toContain('id="wise-invoice-form"');
   const nodes = {};
   const node = (id) =>
     (nodes[id] ??= {
@@ -100,6 +141,7 @@ it("offers Polar Pro in the result panel after verification and compilation", as
       replaceChildren() {},
       click() {},
     });
+  vi.stubGlobal("location", new URL("https://dora.pistacks.com/?checkout=success"));
   vi.stubGlobal("document", {
     addEventListener() {},
     querySelectorAll: () => [],
@@ -121,18 +163,28 @@ it("offers Polar Pro in the result panel after verification and compilation", as
   };
   vi.stubGlobal("fetch", async (path) =>
     Response.json(
-      path.includes("sample")
-        ? register
-        : path.endsWith("compile")
-          ? { ...result, downloadUrl: "/file.zip" }
-          : result,
+      path.includes("/api/v1/config")
+        ? {
+            ok: true,
+            polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
+            checkout: { pro: env.POLAR_CHECKOUT_URL },
+            currencies: ["EUR", "GBP", "USD", "CAD"],
+          }
+        : path.includes("sample")
+          ? register
+          : path.endsWith("compile")
+            ? { ...result, downloadUrl: "/file.zip" }
+            : result,
     ),
   );
   await import("../public/app.js");
+  expect(node("checkout-success-banner").hidden).toBe(false);
   await vi.waitFor(() => expect(node("offer").hidden).toBe(false));
   expect(node("upgrade").href).toBe(env.POLAR_CHECKOUT_URL);
+  expect(node("upgrade").dataset.upgradeCta).toBe("post_run_pro");
   node("offer").hidden = true;
   await node("compile").onclick({ preventDefault() {} });
   expect(node("offer").hidden).toBe(false);
+  expect(node("upgrade").dataset.upgradeCta).toBe("post_export_pro");
   expect(node("pitch").textContent).toContain("ZIP built");
 });

@@ -7,6 +7,11 @@ import { verify, validateLei } from "./verifier";
 import { validateZip, decode, encodingIssue } from "./zip";
 import { ids, normalize, type Row } from "./templates";
 import { proUpgrade } from "./upgrade";
+import {
+  handleConfigRequest,
+  handleIntentRequest,
+  handleLeadRequest,
+} from "./conversion";
 import { sample, sampleZip } from "./samples";
 import { extract } from "./extract";
 import { mcp, versions, serverInfo, tools } from "./mcp";
@@ -21,6 +26,9 @@ type Bindings = Env & {
   POLAR_BENEFIT_ID?: string;
   POLAR_ORGANIZATION_ID?: string;
   PRO_KEY?: string;
+  INTAKE_EMAIL?: SendEmail;
+  INTAKE_LIMIT?: RateLimit;
+  INTENT_LIMIT?: RateLimit;
 };
 const key = "417190a388bb7aa90a71aec85e6e0eb7";
 const json = (data: unknown, status = 200) =>
@@ -164,6 +172,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       return json(
         await db("ws:" + hash(req.headers.get("x-workspace")!)).register(),
       );
+    if (path === "/api/v1/config") return handleConfigRequest(req, env);
+    if (path === "/api/v1/intent" || path === "/api/v1/lead")
+      return fail("POST required", 405);
     if (path === "/mcp") return fail("POST required", 405);
   }
   if (supplier) {
@@ -181,6 +192,19 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   }
   if (get) return;
   if (!post) return fail("Not found", 404);
+  if (path === "/api/v1/config") return handleConfigRequest(req, env);
+  if (path === "/api/v1/intent")
+    return handleIntentRequest(
+      req,
+      env as unknown as Record<string, unknown>,
+      ctx,
+    );
+  if (path === "/api/v1/lead")
+    return handleLeadRequest(
+      req,
+      env as unknown as Record<string, unknown>,
+      ctx,
+    );
   if (Number(req.headers.get("content-length")) > 8 * 1024 * 1024)
     return fail("Maximum 8 MiB", 413);
   const bytes = new Uint8Array(await req.arrayBuffer());

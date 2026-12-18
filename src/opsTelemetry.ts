@@ -21,6 +21,7 @@ export type OpsEventPayload =
         | "real_run"
         | "mcp_call"
         | "upgrade_click"
+        | "lead_intent"
         | "checkout_paid";
       route: string;
       context?: string;

@@ -403,3 +403,100 @@ footer a {
     padding: 9px 14px;
   }
 }
+.banner-success {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 18px 0 0;
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: #ecfaf5;
+  border: 1px solid #8fd2be;
+  color: #142b42;
+}
+.banner-success[hidden] {
+  display: none;
+}
+.banner-success strong {
+  display: block;
+  color: #006851;
+  font-size: 15px;
+}
+.banner-success p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #355066;
+}
+.banner-success button {
+  width: auto;
+  margin: 0;
+  padding: 8px 14px;
+}
+.upsell-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+.upsell-actions a {
+  margin-top: 0;
+}
+.upsell-note {
+  font-size: 12px;
+  color: #566a7e;
+}
+.wise-panel {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #e6ecf1;
+}
+.wise-panel summary {
+  font-size: 13px;
+  color: #152f49;
+}
+.wise-form {
+  margin-top: 10px;
+}
+.wise-form textarea {
+  min-height: 64px;
+  font: inherit;
+  font-size: 13px;
+}
+.wise-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.wise-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+.wise-actions button {
+  width: auto;
+  margin: 0;
+  padding: 10px 16px;
+}
+.wise-actions output {
+  margin: 0;
+  font-size: 13px;
+  color: #006851;
+}
+.hp-field {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+@media (max-width: 760px) {
+  .wise-row {
+    grid-template-columns: 1fr;
+  }
+}

@@ -559,7 +559,7 @@ for (const method of ["GET", "HEAD"]) {
 it("serves static assets on the primary host", async () => {
   const response = await exports.default.fetch(primary + "/app.js");
   expect(response.status).toBe(200);
-  expect(await response.text()).toContain("https://ops.pistacks.com/v1/beacon");
+  expect(await response.text()).toContain("/api/v1/intent");
 });
 
 for (const origin of [primary, legacy]) {

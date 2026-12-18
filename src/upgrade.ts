@@ -1,5 +1,47 @@
 import { ids } from "./templates";
 
+export const BILLING_CURRENCIES = ["EUR", "GBP", "USD", "CAD"] as const;
+export type BillingCurrency = (typeof BILLING_CURRENCIES)[number];
+
+export function validatePolarCheckoutUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed);
+    if (
+      url.protocol !== "https:" ||
+      url.hostname !== "buy.polar.sh" ||
+      url.username ||
+      url.password ||
+      url.port ||
+      url.pathname.length <= 1
+    ) {
+      return null;
+    }
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+export function getPublicConfig(env: { POLAR_CHECKOUT_URL?: string }) {
+  const proCheckoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+  return {
+    ok: true as const,
+    polarCheckoutUrl: proCheckoutUrl,
+    checkout: {
+      pro: proCheckoutUrl,
+    },
+    currencies: [...BILLING_CURRENCIES],
+    billing: {
+      monthlyUsd: 149,
+      currencies: [...BILLING_CURRENCIES],
+      wiseInvoiceAvailable: true,
+    },
+  };
+}
+
 export function proUpgrade(
   url: string,
   errorCount: number,
@@ -7,7 +49,7 @@ export function proUpgrade(
 ) {
   return {
     plan: "ClearDORA Pro ($149/mo)",
-    url,
+    url: validatePolarCheckoutUrl(url) ?? "https://dora.pistacks.com/pricing",
     errorCount,
     templateCount,
     benefits:
