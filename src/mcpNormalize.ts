@@ -2,8 +2,18 @@ import { ids, schemas } from "./templates";
 
 const MAX_UNWRAP_DEPTH = 4;
 const MAX_JSON_STRING_LENGTH = 4 * 1024 * 1024;
+const MAX_KEYS_PER_OBJECT = 500;
+const MAX_ROWS_PER_TABLE = 10_000;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const WRAPPER_KEYS = ["register", "payload", "data", "roi", "input"] as const;
+const CONTRACT_TABLE_ALIASES = new Set([
+  "contracts",
+  "ictcontracts",
+  "ict_contracts",
+  "contractualarrangements",
+  "contractual_arrangements",
+  "arrangements",
+]);
 const PARAM_CONTAINER_KEYS = [
   "parameters",
   "params",
@@ -60,6 +70,39 @@ function getOwn(obj: Record<string, unknown>, key: string): unknown {
   return obj[key];
 }
 
+function exceedsKeyCap(obj: Record<string, unknown>): boolean {
+  return Object.keys(obj).length > MAX_KEYS_PER_OBJECT;
+}
+
+export function canonicalTableId(
+  key: string,
+): { id: string; priority: number } | null {
+  if (FORBIDDEN_KEYS.has(key)) return null;
+  const trimmed = key.trim();
+  const lower = trimmed.toLowerCase();
+  if (!lower || FORBIDDEN_KEYS.has(lower)) return null;
+  if (ID_SET.has(lower)) {
+    return { id: lower, priority: key === lower ? 3 : 2 };
+  }
+  const m = lower.match(/^b[_-]?(\d{2})[._-]?(\d{2})$/);
+  if (m) {
+    const candidate = `b_${m[1]}.${m[2]}`;
+    if (ID_SET.has(candidate)) {
+      return { id: candidate, priority: 2 };
+    }
+  }
+  if (CONTRACT_TABLE_ALIASES.has(lower)) {
+    return { id: "b_02.01", priority: 1 };
+  }
+  return null;
+}
+
+function isEmptyTableValue(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  const unwrapped = unwrapJson(value, 2);
+  return Array.isArray(unwrapped) && unwrapped.length === 0;
+}
+
 export function unwrapJson(value: unknown, maxDepth = MAX_UNWRAP_DEPTH): unknown {
   let current = value;
   for (let depth = 0; depth < maxDepth; depth++) {
@@ -90,7 +133,7 @@ function hasRegisterShape(obj: Record<string, unknown>): boolean {
     if (getOwn(obj, key) !== undefined) return true;
   }
   for (const key of Object.keys(obj)) {
-    if (ID_SET.has(key.trim().toLowerCase())) return true;
+    if (canonicalTableId(key) !== null) return true;
   }
   return false;
 }
@@ -121,9 +164,12 @@ function normalizeTableCurrency(raw: string): string {
   return m ? "eba_CU:" + m[1].toUpperCase() : trimmed;
 }
 
+const ROW_BOUNDS_EXCEEDED = Symbol("ROW_BOUNDS_EXCEEDED");
+
 function normalizeRow(id: string, rawRow: unknown): unknown {
   const unwrapped = unwrapJson(rawRow, 2);
   if (!isPlainObject(unwrapped)) return unwrapped;
+  if (exceedsKeyCap(unwrapped)) return ROW_BOUNDS_EXCEEDED;
 
   const snakeMap = SCHEMA_SNAKE_MAPS[id];
   const out: Record<string, unknown> = {};
@@ -236,28 +282,47 @@ function deriveUnambiguousCurrency(b0102Rows: unknown[]): string {
   return found.size === 1 ? "iso4217:" + [...found][0] : "";
 }
 
+function unwrapForKey(
+  args: Record<string, unknown>,
+  keys: readonly string[],
+): unknown {
+  let current: unknown = args;
+  for (let depth = 0; depth < MAX_UNWRAP_DEPTH; depth++) {
+    current = unwrapJson(current);
+    if (!isPlainObject(current) || exceedsKeyCap(current)) return undefined;
+    for (const k of keys) {
+      const v = getOwn(current, k);
+      if (v !== undefined) return v;
+    }
+    let next: unknown;
+    for (const wk of WRAPPER_KEYS) {
+      const v = getOwn(current, wk);
+      if (v !== undefined && v !== null) {
+        next = v;
+        break;
+      }
+    }
+    if (next === undefined) return undefined;
+    current = next;
+  }
+  return undefined;
+}
+
 export function normalizeMcpArguments(rawArgs: unknown): Record<string, unknown> | null {
   const unwrapped = unwrapJson(rawArgs);
-  return isPlainObject(unwrapped) ? unwrapped : null;
+  if (!isPlainObject(unwrapped) || exceedsKeyCap(unwrapped)) return null;
+  return unwrapped;
 }
 
 export function normalizeMcpTemplateArg(args: Record<string, unknown>): string | null {
-  const raw =
-    getOwn(args, "template") ??
-    getOwn(args, "templateId") ??
-    getOwn(args, "template_id") ??
-    getOwn(args, "id");
+  const raw = unwrapForKey(args, ["template", "templateId", "template_id", "id"]);
   if (typeof raw !== "string") return null;
-  const normalized = raw.trim().toLowerCase();
-  return ID_SET.has(normalized) ? normalized : null;
+  const matched = canonicalTableId(raw);
+  return matched && matched.priority >= 2 ? matched.id : null;
 }
 
 export function normalizeMcpLeiArg(args: Record<string, unknown>): string | null {
-  const raw =
-    getOwn(args, "lei") ??
-    getOwn(args, "entityLei") ??
-    getOwn(args, "entity_lei") ??
-    getOwn(args, "LEI");
+  const raw = unwrapForKey(args, ["lei", "entityLei", "entity_lei", "LEI"]);
   if (typeof raw !== "string") return null;
   return raw.trim();
 }
@@ -265,11 +330,15 @@ export function normalizeMcpLeiArg(args: Record<string, unknown>): string | null
 export function normalizeMcpRegisterArgs(
   args: Record<string, unknown>,
 ): Record<string, unknown> | null {
+  if (exceedsKeyCap(args)) return null;
   // Collect parameter sources from outer args before unwrapping
   const outerParamContainers: Record<string, unknown>[] = [];
   for (const key of PARAM_CONTAINER_KEYS) {
     const candidate = unwrapJson(getOwn(args, key));
-    if (isPlainObject(candidate)) outerParamContainers.push(candidate);
+    if (isPlainObject(candidate)) {
+      if (exceedsKeyCap(candidate)) return null;
+      outerParamContainers.push(candidate);
+    }
   }
   const outerDirectParams: Record<string, unknown> = {};
   for (const key of Object.keys(args)) {
@@ -283,7 +352,7 @@ export function normalizeMcpRegisterArgs(
   let foundWrapper = false;
   for (let depth = 0; depth < MAX_UNWRAP_DEPTH; depth++) {
     current = unwrapJson(current);
-    if (!isPlainObject(current)) return null;
+    if (!isPlainObject(current) || exceedsKeyCap(current)) return null;
 
     if (depth > 0 && hasRegisterShape(current)) break;
 
@@ -306,14 +375,14 @@ export function normalizeMcpRegisterArgs(
   }
 
   current = unwrapJson(current);
-  if (!isPlainObject(current)) return null;
+  if (!isPlainObject(current) || exceedsKeyCap(current)) return null;
   const stillWrapped = WRAPPER_KEYS.some(
     (wk) => getOwn(current as Record<string, unknown>, wk) !== undefined,
   );
   if (stillWrapped && !hasRegisterShape(current)) return null;
   if (!foundWrapper && !hasRegisterShape(current)) return null;
 
-  // Build normalized tables map (case-insensitive table IDs, unwrapped arrays)
+  // Build normalized tables map (case-insensitive table IDs, DORA aliases, unwrapped JSON, single-object contracts)
   const rawTablesField =
     getOwn(current, "tables") ?? getOwn(current, "templates");
   const rawTablesCandidate = unwrapJson(rawTablesField);
@@ -324,30 +393,85 @@ export function normalizeMcpRegisterArgs(
     ? rawTablesCandidate
     : current;
 
-  const tablesByLower = new Map<string, unknown>();
-  for (const key of Object.keys(tableSource)) {
-    if (FORBIDDEN_KEYS.has(key)) continue;
-    const lower = key.trim().toLowerCase();
-    if (!ID_SET.has(lower)) continue;
-    // Prefer exact canonical lowercase key if both exist
-    if (!tablesByLower.has(lower) || key === lower) {
-      tablesByLower.set(lower, tableSource[key]);
+  const tablesByCanonical = new Map<
+    string,
+    { value: unknown; priority: number }
+  >();
+  const collectTables = (
+    src: Record<string, unknown>,
+    onlyFillEmpty: boolean,
+  ): boolean => {
+    if (exceedsKeyCap(src)) return false;
+    for (const key of Object.keys(src)) {
+      const match = canonicalTableId(key);
+      if (!match) continue;
+      const rawVal = src[key];
+      const existing = tablesByCanonical.get(match.id);
+      if (!existing) {
+        tablesByCanonical.set(match.id, {
+          value: rawVal,
+          priority: match.priority,
+        });
+        continue;
+      }
+      const existingEmpty = isEmptyTableValue(existing.value);
+      const nextEmpty = isEmptyTableValue(rawVal);
+      if (onlyFillEmpty) {
+        if (existingEmpty && !nextEmpty) {
+          tablesByCanonical.set(match.id, {
+            value: rawVal,
+            priority: match.priority,
+          });
+        }
+        continue;
+      }
+      if (
+        (existingEmpty && !nextEmpty) ||
+        (match.priority > existing.priority && (!nextEmpty || existingEmpty))
+      ) {
+        tablesByCanonical.set(match.id, {
+          value: rawVal,
+          priority: match.priority,
+        });
+      }
     }
+    return true;
+  };
+
+  if (!collectTables(tableSource, false)) return null;
+  if (tableSource !== current && !collectTables(current, true)) return null;
+  if (
+    args !== current &&
+    args !== tableSource &&
+    !collectTables(args, true)
+  ) {
+    return null;
   }
 
   const tables: Record<string, unknown> = {};
   for (const id of ids) {
-    if (!tablesByLower.has(id)) {
+    const entry = tablesByCanonical.get(id);
+    if (!entry) {
       tables[id] = [];
       continue;
     }
-    const rawRows = unwrapJson(tablesByLower.get(id), 2);
+    let rawRows = unwrapJson(entry.value, MAX_UNWRAP_DEPTH);
+    if (id === "b_02.01" && isPlainObject(rawRows)) {
+      rawRows = [rawRows];
+    }
     if (!Array.isArray(rawRows)) {
       // Preserve invalid non-array table so normalize() rejects it cleanly
       tables[id] = rawRows;
       continue;
     }
-    tables[id] = rawRows.map((r) => normalizeRow(id, r));
+    if (rawRows.length > MAX_ROWS_PER_TABLE) return null;
+    const normalizedRows: unknown[] = [];
+    for (const r of rawRows) {
+      const normalized = normalizeRow(id, r);
+      if (normalized === ROW_BOUNDS_EXCEEDED) return null;
+      normalizedRows.push(normalized);
+    }
+    tables[id] = normalizedRows;
   }
 
   // Extract parameters in priority order:
@@ -358,7 +482,10 @@ export function normalizeMcpRegisterArgs(
   const paramSources: Record<string, unknown>[] = [];
   for (const key of PARAM_CONTAINER_KEYS) {
     const candidate = unwrapJson(getOwn(current, key));
-    if (isPlainObject(candidate)) paramSources.push(candidate);
+    if (isPlainObject(candidate)) {
+      if (exceedsKeyCap(candidate)) return null;
+      paramSources.push(candidate);
+    }
   }
   paramSources.push(...outerParamContainers);
   paramSources.push(current);

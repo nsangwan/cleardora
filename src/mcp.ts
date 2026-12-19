@@ -1,5 +1,10 @@
 import registry from "../server.json";
-import { proUpgrade } from "./upgrade";
+import {
+  PRICING_URL,
+  WISE_INVOICE_URL,
+  proUpgrade,
+  validatePolarCheckoutUrl,
+} from "./upgrade";
 import { ids, schemas } from "./templates";
 import { validateLei } from "./lei";
 import {
@@ -224,6 +229,113 @@ export const tools = toolConfigs.map(
     annotations,
   }),
 );
+const SAMPLE_URL = "https://dora.pistacks.com/api/sample";
+
+const MINIMAL_VALID_REGISTER_EXAMPLE = {
+  register: {
+    parameters: {
+      entityID: "rs:990000DORATEST000133.IND",
+      refPeriod: "2026-12-31",
+      baseCurrency: "iso4217:EUR",
+      decimalsMonetary: "0",
+      decimalsInteger: "0",
+    },
+    tables: {
+      "b_01.01": [
+        {
+          entityLei: "990000DORATEST000133",
+          name: "Example Financial Entity",
+          country: "eba_GA:DE",
+          entityType: "eba_CT:x12",
+          nca: "BaFin",
+          refPeriod: "2026-12-31",
+        },
+      ],
+      "b_01.02": [
+        {
+          entityLei: "990000DORATEST000133",
+          name: "Example Financial Entity",
+          country: "eba_GA:DE",
+          entityType: "eba_CT:x12",
+          hierarchy: "eba_RP:x210",
+          parentLei: "",
+          lastUpdate: "2026-12-31",
+          inclusionDate: "2025-01-17",
+          deletionDate: "",
+          currency: "eba_CU:EUR",
+          totalAssets: "50000000",
+        },
+      ],
+      "b_02.01": [
+        {
+          contractRef: "ICT-2026-001",
+          arrangementType: "eba_CO:x1",
+          overarchingRef: "",
+          currency: "eba_CU:EUR",
+          annualExpense: "120000",
+        },
+      ],
+    },
+  },
+};
+
+function buildRepairHint(
+  checkout: string,
+  pro: boolean,
+  toolIndex: number,
+  errors?: Array<{ id?: string; message?: string }>,
+) {
+  const failingRules = Array.isArray(errors)
+    ? [...new Set(errors.map((e) => e?.id).filter((id): id is string => !!id))]
+    : [];
+  const hasDora15 = failingRules.includes("DORA-15");
+  const hasDora03 = failingRules.includes("DORA-03");
+
+  let summary: string;
+  if (toolIndex === 2) {
+    summary =
+      'Supply a 20-character ISO 17442 LEI string in { lei: "5493001KJTIIGC8Y1R12" }.';
+  } else if (toolIndex === 3) {
+    summary =
+      'Supply one of the 15 EBA DORA 4.0 template IDs in { template: "b_02.01" }.';
+  } else if (hasDora15) {
+    summary =
+      'Supply at least one ICT contractual arrangement in register.tables["b_02.01"] (aliases accepted: contracts, ictContracts, contractualArrangements, b_02_01, B_02.01, b0201; single object or array) with contractRef, arrangementType (eba_CO:x1–x3), currency (eba_CU:EUR), and annualExpense.';
+  } else if (hasDora03) {
+    summary =
+      'Align register.parameters (entityID as rs:<20-char LEI>.IND|.CON, refPeriod YYYY-MM-DD, baseCurrency iso4217:EUR, decimalsMonetary "0") with b_01.01[0].';
+  } else if (failingRules.length > 0) {
+    summary = `Fix failing DORA rules (${failingRules.join(", ")}) in register.tables and re-run validate_dora_roi. Fetch ${SAMPLE_URL} for a complete 30/30 passing register.`;
+  } else {
+    summary = `Pass { register: { parameters, tables } } with matching parameters and EBA 4.0 template arrays (b_01.01..b_99.01), or fetch ${SAMPLE_URL} for a complete 30/30 passing example.`;
+  }
+
+  const minimalValidExample =
+    toolIndex === 2
+      ? { lei: "5493001KJTIIGC8Y1R12" }
+      : toolIndex === 3
+        ? { template: "b_02.01" }
+        : MINIMAL_VALID_REGISTER_EXAMPLE;
+
+  return {
+    summary,
+    ...(failingRules.length > 0 ? { failingRules } : {}),
+    sampleUrl: SAMPLE_URL,
+    minimalValidExample,
+    ...(pro
+      ? {}
+      : {
+          upgrade: {
+            plan: "ClearDORA Pro ($149/mo)",
+            polarCheckoutUrl:
+              validatePolarCheckoutUrl(checkout) ?? PRICING_URL,
+            wiseInvoiceUrl: WISE_INVOICE_URL,
+            pricingUrl: PRICING_URL,
+          },
+        }),
+  };
+}
+
 export async function mcp(
   body: any,
   pro: boolean,
@@ -274,7 +386,8 @@ export async function mcp(
             : i === 2
               ? 'Pass { lei: "5493001KJTIIGC8Y1R12" } with a 20-character ISO 17442 LEI string.'
               : 'Pass { template: "b_01.01" } using one of the 15 EBA DORA 4.0 template IDs.',
-      sampleUrl: "https://dora.pistacks.com/api/sample",
+      sampleUrl: SAMPLE_URL,
+      ...(i >= 0 ? { repairHint: buildRepairHint(checkout, pro, i) } : {}),
       ...(pro ? {} : { proUpgrade: proUpgrade(checkout, 1) }),
     });
   let data;
@@ -291,8 +404,19 @@ export async function mcp(
       error: "Invalid register. Supply parameters and template arrays.",
     };
   }
+  const needsRepairHint = i < 2 && (data.valid === false || !!data.error);
   const structuredContent = {
     ...data,
+    ...(needsRepairHint
+      ? {
+          repairHint: buildRepairHint(
+            checkout,
+            pro,
+            i,
+            Array.isArray(data.errors) ? data.errors : undefined,
+          ),
+        }
+      : {}),
     ...(pro || data.proUpgrade
       ? {}
       : {

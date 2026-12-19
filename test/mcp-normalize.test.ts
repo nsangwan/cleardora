@@ -344,3 +344,231 @@ describe("MCP normalization security & edge cases", () => {
     expect(before).not.toBe(snapshot);
   });
 });
+
+describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normalization", () => {
+  it("normalizes all DORA b_02.01 contract aliases inside tables and at sibling level", async () => {
+    const aliases = [
+      "contracts",
+      "ictContracts",
+      "ict_contracts",
+      "contractualArrangements",
+      "contractual_arrangements",
+      "arrangements",
+      "b_02_01",
+      "B_02.01",
+      "b0201",
+    ];
+
+    for (const alias of aliases) {
+      const reg = sample(0);
+      const contracts = reg.tables["b_02.01"];
+      const { ["b_02.01"]: _omit, ...restTables } = reg.tables;
+
+      // Inside tables
+      const resInside = await callValidate({
+        register: {
+          parameters: reg.parameters,
+          tables: { ...restTables, [alias]: contracts },
+        },
+      });
+      expect(resInside.result.structuredContent.valid).toBe(true);
+      expect(resInside.result.structuredContent.passed).toBe(30);
+      expect(resInside.result.structuredContent.repairHint).toBeUndefined();
+
+      // At sibling level next to tables (even when tables['b_02.01'] is empty [])
+      const resSibling = await callValidate({
+        input: {
+          parameters: reg.parameters,
+          tables: { ...restTables, "b_02.01": [] },
+          [alias]: contracts,
+        },
+      });
+      expect(resSibling.result.structuredContent.valid).toBe(true);
+      expect(resSibling.result.structuredContent.passed).toBe(30);
+    }
+  });
+
+  it("normalizes single-object-as-array for contracts and b_02.01 aliases", async () => {
+    const reg = sample(0);
+    const singleContract = reg.tables["b_02.01"][0];
+    expect(singleContract).toBeTruthy();
+
+    // Direct single object on contracts alias
+    const res1 = await callValidate({
+      input: {
+        parameters: reg.parameters,
+        tables: { ...reg.tables, "b_02.01": undefined },
+        contracts: singleContract,
+      },
+    });
+    const errors1 = res1.result.structuredContent.errors.map((e: any) => e.id);
+    expect(errors1).not.toContain("DORA-15");
+
+    // Stringified single object on b0201 alias
+    const res2 = await callValidate({
+      roi: {
+        parameters: reg.parameters,
+        tables: {
+          ...reg.tables,
+          "b_02.01": undefined,
+          b0201: JSON.stringify(singleContract),
+        },
+      },
+    });
+    const errors2 = res2.result.structuredContent.errors.map((e: any) => e.id);
+    expect(errors2).not.toContain("DORA-15");
+
+    // Top-level standalone single-object contracts payload (without tables wrapper)
+    const res3 = await callValidate({
+      contracts: singleContract,
+    });
+    expect(res3.result).toBeTruthy();
+    const errors3 = res3.result.structuredContent.errors.map((e: any) => e.id);
+    expect(errors3).not.toContain("DORA-15");
+  });
+
+  it("unwraps nested wrapper combinations (input/register/roi/data/payload) and stringified JSON tables/arrays", async () => {
+    const reg = sample(0);
+    const contracts = reg.tables["b_02.01"];
+    const { ["b_02.01"]: _omit, ...restTables } = reg.tables;
+
+    const resNested = await callValidate({
+      input: JSON.stringify({
+        roi: {
+          data: {
+            parameters: JSON.stringify(reg.parameters),
+            tables: JSON.stringify({
+              ...restTables,
+              ict_contracts: JSON.stringify(contracts),
+            }),
+          },
+        },
+      }),
+    });
+    expect(resNested.result.structuredContent.valid).toBe(true);
+    expect(resNested.result.structuredContent.passed).toBe(30);
+
+    // Also supports wrapped lei and template alias lookups
+    const tmpl = await rpc("tools/call", {
+      name: "lookup_dora_template_schema",
+      arguments: { input: { payload: { template: "b0201" } } },
+    });
+    expect(tmpl.result.structuredContent.id).toBe("b_02.01");
+
+    const lei = await rpc("tools/call", {
+      name: "validate_lei_checksum",
+      arguments: { data: { lei: "5493001KJTIIGC8Y1R12" } },
+    });
+    expect(lei.result.structuredContent.valid).toBe(true);
+  });
+
+  it("enforces prototype safety and bounded payload/key/row/recursion caps", async () => {
+    // Prototype pollution in contracts and nested wrappers
+    const malicious = JSON.parse(
+      '{"input":{"__proto__":{"polluted":true},"constructor":{"prototype":{"polluted":true}},"contracts":{"__proto__":{"polluted":true},"contractRef":"C-1","arrangementType":"eba_CO:x1","currency":"eba_CU:EUR","annualExpense":"100"}}}',
+    );
+    await callValidate(malicious);
+    expect(({} as any).polluted).toBeUndefined();
+
+    // Excessive key count on object (>500 keys) rejected cleanly with -32602
+    const manyKeys: Record<string, string> = {};
+    for (let i = 0; i < 505; i++) manyKeys[`k_${i}`] = "v";
+    const keyCapRes = await callValidate({ register: { tables: manyKeys } });
+    expect(keyCapRes.error.code).toBe(-32602);
+
+    // Excessive row count (>10,000 rows) rejected cleanly with -32602
+    const tooManyRows = Array.from({ length: 10_001 }, () => ({
+      contractRef: "C-1",
+    }));
+    const rowCapRes = await callValidate({
+      register: { tables: { "b_02.01": tooManyRows } },
+    });
+    expect(rowCapRes.error.code).toBe(-32602);
+
+    // Oversized stringified JSON (>4 MiB) rejected cleanly with -32602
+    const hugeString = "{" + " ".repeat(4 * 1024 * 1024 + 10) + "}";
+    const sizeCapRes = await callValidate({ register: hugeString });
+    expect(sizeCapRes.error.code).toBe(-32602);
+
+    // Excessive wrapper depth (>4 levels) rejected cleanly with -32602
+    const deepWrapper = {
+      input: { register: { roi: { data: { payload: sample(0) } } } },
+    };
+    const depthCapRes = await callValidate(deepWrapper);
+    expect(depthCapRes.error.code).toBe(-32602);
+  });
+
+  it("returns actionable DORA-15 repairHint with minimalValidExample and live Polar + Wise B2B upgrade URLs", async () => {
+    const reg = sample(0);
+    reg.tables["b_02.01"] = [];
+
+    const res = await callValidate({ register: reg });
+    const sc = res.result.structuredContent;
+    expect(sc.valid).toBe(false);
+    expect(sc.errors.some((e: any) => e.id === "DORA-15")).toBe(true);
+
+    // repairHint assertions
+    expect(sc.repairHint).toBeTruthy();
+    expect(sc.repairHint.summary).toContain("b_02.01");
+    expect(sc.repairHint.summary).toContain("contracts");
+    expect(sc.repairHint.failingRules).toContain("DORA-15");
+    expect(sc.repairHint.sampleUrl).toBe("https://dora.pistacks.com/api/sample");
+    expect(sc.repairHint.minimalValidExample).toBeTruthy();
+    expect(
+      sc.repairHint.minimalValidExample.register.tables["b_02.01"],
+    ).toHaveLength(1);
+    expect(sc.repairHint.upgrade).toMatchObject({
+      plan: "ClearDORA Pro ($149/mo)",
+      polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
+      wiseInvoiceUrl: "https://dora.pistacks.com/pricing#wise-invoice-panel",
+      pricingUrl: "https://dora.pistacks.com/pricing",
+    });
+
+    // proUpgrade also carries both Polar and Wise B2B URLs
+    expect(sc.proUpgrade).toMatchObject({
+      url: env.POLAR_CHECKOUT_URL,
+      wiseInvoiceUrl: "https://dora.pistacks.com/pricing#wise-invoice-panel",
+    });
+
+    // Calling validate_dora_roi with repairHint.minimalValidExample must pass DORA-03, DORA-07, DORA-09..12, and DORA-15
+    const exRes = await callValidate(sc.repairHint.minimalValidExample);
+    const exErrorIds = exRes.result.structuredContent.errors.map(
+      (e: any) => e.id,
+    );
+    for (const rule of [
+      "DORA-03",
+      "DORA-07",
+      "DORA-09",
+      "DORA-10",
+      "DORA-11",
+      "DORA-12",
+      "DORA-15",
+    ]) {
+      expect(exErrorIds).not.toContain(rule);
+    }
+  });
+
+  it("includes repairHint with minimalValidExample and Polar + Wise URLs on -32602 invalid arguments", async () => {
+    const res = await callValidate({});
+    expect(res.error.code).toBe(-32602);
+    expect(res.error.data.repairHint).toBeTruthy();
+    expect(res.error.data.repairHint.minimalValidExample.register.tables["b_02.01"]).toHaveLength(1);
+    expect(res.error.data.repairHint.upgrade).toMatchObject({
+      polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
+      wiseInvoiceUrl: "https://dora.pistacks.com/pricing#wise-invoice-panel",
+    });
+  });
+
+  it("still fails DORA-15 when contract fields are genuinely invalid", async () => {
+    const reg = sample(0);
+    reg.tables["b_02.01"][0].arrangementType = "INVALID";
+    const res = await callValidate({ register: reg });
+    expect(res.result.structuredContent.valid).toBe(false);
+    expect(
+      res.result.structuredContent.errors.map((e: any) => e.id),
+    ).toContain("DORA-15");
+    expect(res.result.structuredContent.repairHint.failingRules).toContain(
+      "DORA-15",
+    );
+  });
+});

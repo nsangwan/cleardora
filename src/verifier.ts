@@ -316,7 +316,7 @@ export function verify(input: Register, initial: Issue[] = []) {
       15,
       "contractRef",
       "No ICT contracts supplied.",
-      "Add the contractual arrangements to verify.",
+      "Add contractual arrangements in b_02.01 (contractRef, arrangementType eba_CO:x1–x3, currency eba_CU:XXX, annualExpense).",
     );
   if (!e.length)
     fail(

@@ -1,5 +1,8 @@
 import { ids } from "./templates";
 
+export const PRICING_URL = "https://dora.pistacks.com/pricing";
+export const WISE_INVOICE_URL =
+  "https://dora.pistacks.com/pricing#wise-invoice-panel";
 export const BILLING_CURRENCIES = ["EUR", "GBP", "USD", "CAD"] as const;
 export type BillingCurrency = (typeof BILLING_CURRENCIES)[number];
 
@@ -49,7 +52,8 @@ export function proUpgrade(
 ) {
   return {
     plan: "ClearDORA Pro ($149/mo)",
-    url: validatePolarCheckoutUrl(url) ?? "https://dora.pistacks.com/pricing",
+    url: validatePolarCheckoutUrl(url) ?? PRICING_URL,
+    wiseInvoiceUrl: WISE_INVOICE_URL,
     errorCount,
     templateCount,
     benefits:
