@@ -335,6 +335,7 @@ for (const path of [
   "/llms.txt",
   "/robots.txt",
   "/.well-known/mcp.json",
+  "/.well-known/mcp/server-card.json",
 ])
   it(path, async () => {
     expect(
@@ -588,3 +589,62 @@ for (const origin of [primary, legacy]) {
     });
   });
 }
+
+it("serves GET, HEAD, and OPTIONS /.well-known/mcp/server-card.json with CORS and Polar pricing", async () => {
+  const headRes = await exports.default.fetch(
+    "https://dora.pistacks.com/.well-known/mcp/server-card.json",
+    { method: "HEAD" },
+  );
+  expect(headRes.status).toBe(200);
+  expect(headRes.headers.get("Content-Type")).toContain("application/json");
+  expect(headRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
+  expect(await headRes.text()).toBe("");
+
+  const optRes = await exports.default.fetch(
+    "https://dora.pistacks.com/.well-known/mcp/server-card.json",
+    { method: "OPTIONS" },
+  );
+  expect(optRes.status).toBe(204);
+  expect(optRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
+
+  const getRes = await exports.default.fetch(
+    "https://dora.pistacks.com/.well-known/mcp/server-card.json",
+  );
+  expect(getRes.status).toBe(200);
+  expect(getRes.headers.get("Content-Type")).toContain("application/json");
+  expect(getRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
+  const card = await getRes.json<any>();
+  expect(card.serverInfo).toMatchObject({
+    name: registry.name,
+    title: registry.title,
+    version: registry.version,
+    websiteUrl: "https://dora.pistacks.com",
+  });
+  expect(card.mcpEndpoint).toBe("https://dora.pistacks.com/mcp");
+  expect(card.transport).toEqual({
+    type: "streamable-http",
+    endpoint: "https://dora.pistacks.com/mcp",
+  });
+  expect(card.discovery).toMatchObject({
+    mcpManifest: "https://dora.pistacks.com/.well-known/mcp.json",
+    serverCard: "https://dora.pistacks.com/.well-known/mcp/server-card.json",
+    llmsTxt: "https://dora.pistacks.com/llms.txt",
+  });
+  expect(card.pricing).toMatchObject({
+    proPlan: "ClearDORA Pro ($149/mo)",
+    pricingUrl: "https://dora.pistacks.com/pricing",
+    checkoutUrl: env.POLAR_CHECKOUT_URL,
+    wiseInvoiceUrl: "https://dora.pistacks.com/pricing#wise-invoice-panel",
+  });
+  expect(card.tools.map((t: any) => t.name)).toEqual(tools.map((t) => t.name));
+});
+
+it("surfaces MCP, server-card, Polar checkout, and Wise B2B upgrade URLs in /llms.txt", async () => {
+  const body = await (await call("/llms.txt")).text();
+  expect(body).toContain("https://dora.pistacks.com/mcp");
+  expect(body).toContain(
+    "https://dora.pistacks.com/.well-known/mcp/server-card.json",
+  );
+  expect(body).toContain(env.POLAR_CHECKOUT_URL);
+  expect(body).toContain("https://dora.pistacks.com/pricing#wise-invoice-panel");
+});

@@ -176,6 +176,14 @@ describe("MCP argument & DORA-03 normalization", () => {
     );
     expect(ex.parameters.refPeriod).toBe(ex.tables["b_01.01"][0].refPeriod);
 
+    // Calling validate_dora_roi with the exact tools/list example must pass DORA-03 and DORA-07 cleanly
+    const exRes = await callValidate({ register: ex });
+    const exErrorIds = exRes.result.structuredContent.errors.map(
+      (e: any) => e.id,
+    );
+    expect(exErrorIds).not.toContain("DORA-03");
+    expect(exErrorIds).not.toContain("DORA-07");
+
     const res = await callValidate({ register: sample(0) });
     expect(res.result.structuredContent.proUpgrade).toMatchObject({
       url: env.POLAR_CHECKOUT_URL,
@@ -192,20 +200,30 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
 
     const res = await callValidate({ register: reg });
     expect(res.result.structuredContent.valid).toBe(false);
-    expect(
-      res.result.structuredContent.errors.map((e: any) => e.id),
-    ).toContain("DORA-03");
+    const dora03 = res.result.structuredContent.errors.find(
+      (e: any) => e.id === "DORA-03",
+    );
+    expect(dora03).toBeTruthy();
+    expect(dora03.fix).toContain(otherLei);
+    expect(dora03.fix).toContain(reg.tables["b_01.01"][0].entityLei);
+    expect(res.result.structuredContent.proUpgrade.url).toBe(
+      env.POLAR_CHECKOUT_URL,
+    );
   });
 
   it("fails DORA-03 when bare LEI in parameters.entityID conflicts with b_01.01[0].entityLei", async () => {
     const reg = sample(0);
-    reg.parameters.entityID = computeValidLei("222222222222222222");
+    const conflictLei = computeValidLei("222222222222222222");
+    reg.parameters.entityID = conflictLei;
 
     const res = await callValidate({ register: reg });
     expect(res.result.structuredContent.valid).toBe(false);
-    expect(
-      res.result.structuredContent.errors.map((e: any) => e.id),
-    ).toContain("DORA-03");
+    const dora03 = res.result.structuredContent.errors.find(
+      (e: any) => e.id === "DORA-03",
+    );
+    expect(dora03).toBeTruthy();
+    expect(dora03.fix).toContain(conflictLei);
+    expect(dora03.fix).toContain(reg.tables["b_01.01"][0].entityLei);
   });
 
   it("fails DORA-03 when multi-entity consolidation explicitly specifies .IND instead of .CON", async () => {
@@ -215,9 +233,11 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
 
     const res = await callValidate({ register: reg });
     expect(res.result.structuredContent.valid).toBe(false);
-    expect(
-      res.result.structuredContent.errors.map((e: any) => e.id),
-    ).toContain("DORA-03");
+    const dora03 = res.result.structuredContent.errors.find(
+      (e: any) => e.id === "DORA-03",
+    );
+    expect(dora03).toBeTruthy();
+    expect(dora03.fix).toContain(".CON");
   });
 
   it("fails DORA-03 when baseCurrency is an invalid currency code", async () => {
@@ -302,6 +322,11 @@ describe("MCP normalization security & edge cases", () => {
 
     const emptyRes = await callValidate({});
     expect(emptyRes.error.code).toBe(-32602);
+    expect(emptyRes.error.data.hint).toContain("parameters.entityID");
+    expect(emptyRes.error.data.sampleUrl).toBe(
+      "https://dora.pistacks.com/api/sample",
+    );
+    expect(emptyRes.error.data.proUpgrade.url).toBe(env.POLAR_CHECKOUT_URL);
 
     const badTables = await callValidate({
       register: { parameters: {}, tables: 123 },

@@ -6,7 +6,7 @@ import { compile, hash } from "./compiler";
 import { verify, validateLei } from "./verifier";
 import { validateZip, decode, encodingIssue } from "./zip";
 import { ids, normalize, type Row } from "./templates";
-import { proUpgrade } from "./upgrade";
+import { proUpgrade, validatePolarCheckoutUrl } from "./upgrade";
 import {
   handleConfigRequest,
   handleIntentRequest,
@@ -31,6 +31,11 @@ type Bindings = Env & {
   INTENT_LIMIT?: RateLimit;
 };
 const key = "417190a388bb7aa90a71aec85e6e0eb7";
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+};
 const json = (data: unknown, status = 200) =>
   Response.json(data, {
     status,
@@ -78,6 +83,8 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     post = req.method === "POST",
     get = req.method === "GET" || req.method === "HEAD",
     live = url.origin === base;
+  if (req.method === "OPTIONS" && path === "/.well-known/mcp/server-card.json")
+    return new Response(null, { status: 204, headers: corsHeaders });
   const legacy = url.hostname === "dora.preps.in";
   if (legacy && get)
     return new Response(null, {
@@ -113,17 +120,87 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           "</urlset>",
         "application/xml",
       );
-    if (path === "/llms.txt")
+    if (path === "/llms.txt") {
+      const polarCheckoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
       return send(
-        "# ClearDORA\nEBA 4.0 register preparation. No regulatory assurance.\n" +
-          Object.entries(routes)
-            .map(([p, title]) => "- [" + title + "](" + base + p + ")")
-            .join("\n") +
-          "\nMCP " +
-          base +
-          "/mcp\n" +
-          tools.map((t) => t.name).join("\n"),
+        [
+          "# ClearDORA",
+          "EBA 4.0 DORA Register of Information (ITS 2024/2956) verifier, LEI validator, and xBRL-CSV ZIP compiler. No regulatory assurance.",
+          "",
+          "## Pages",
+          ...Object.entries(routes).map(
+            ([p, title]) => `- [${title}](${base}${p})`,
+          ),
+          "",
+          "## MCP & Discovery",
+          `- [MCP Endpoint](${base}/mcp): Streamable HTTP JSON-RPC 2.0 MCP server`,
+          `- [MCP Server Card](${base}/.well-known/mcp/server-card.json): Machine-readable MCP server card with transport, capabilities, pricing, and tools`,
+          `- [MCP Manifest](${base}/.well-known/mcp.json): Legacy MCP manifest`,
+          `- [Sample 30/30 Register JSON](${base}/api/sample): Complete passing EBA 4.0 Register of Information example`,
+          ...tools.map((t) => `- \`${t.name}\`: ${t.description}`),
+          "",
+          "## Pricing & Upgrade",
+          `- [ClearDORA Pricing](${base}/pricing): ClearDORA Pro ($149/mo) for unlimited 15-template xBRL-CSV ZIP exports, multi-entity consolidation, and supplier portals`,
+          ...(polarCheckoutUrl
+            ? [
+                `- [ClearDORA Pro Polar Checkout](${polarCheckoutUrl}): Direct Polar subscription checkout ($149/mo)`,
+              ]
+            : []),
+          `- [Wise B2B Invoice](${base}/pricing#wise-invoice-panel): Request a Wise Business invoice in EUR, GBP, USD, or CAD (SEPA, Faster Payments, ACH, EFT) via POST ${base}/api/v1/lead`,
+        ].join("\n"),
       );
+    }
+    if (path === "/.well-known/mcp/server-card.json") {
+      const polarCheckoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+      const card = {
+        serverInfo: {
+          name: registry.name,
+          title: registry.title,
+          version: registry.version,
+          description: registry.description,
+          websiteUrl: registry.websiteUrl,
+          icons: registry.icons,
+        },
+        mcpEndpoint: base + "/mcp",
+        transport: {
+          type: "streamable-http",
+          endpoint: base + "/mcp",
+        },
+        capabilities: {
+          tools: {
+            listChanged: false,
+          },
+        },
+        authentication: {
+          type: "none",
+          documentation: base + "/docs",
+        },
+        discovery: {
+          mcpManifest: base + "/.well-known/mcp.json",
+          serverCard: base + "/.well-known/mcp/server-card.json",
+          llmsTxt: base + "/llms.txt",
+        },
+        pricing: {
+          freeTier:
+            "Free 30-rule DORA RoI validation, LEI checksum checks, template schema lookup, and single-entity exports (up to 10 contracts, 2/month).",
+          proPlan: "ClearDORA Pro ($149/mo)",
+          pricingUrl: base + "/pricing",
+          ...(polarCheckoutUrl ? { checkoutUrl: polarCheckoutUrl } : {}),
+          wiseInvoiceUrl: base + "/pricing#wise-invoice-panel",
+        },
+        tools,
+      };
+      return new Response(
+        req.method === "HEAD" ? null : JSON.stringify(card, null, 2),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            ...corsHeaders,
+          },
+        },
+      );
+    }
     if (path === "/.well-known/mcp.json")
       return json({
         serverInfo,
@@ -131,6 +208,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         versions,
         transport: "streamable-http",
         url: base + "/mcp",
+        serverCard: base + "/.well-known/mcp/server-card.json",
         tools,
       });
     if (path === "/api/sample-zip")

@@ -96,20 +96,48 @@ export function verify(input: Register, initial: Issue[] = []) {
     row = undefined;
   }
   t = -1;
+  const dora03Issues: string[] = [];
+  if (!/^rs:[A-Z0-9]{18}\d\d\.(IND|CON)$/.test(p.entityID)) {
+    dora03Issues.push(
+      `parameters.entityID must be rs:<20-char LEI>.IND or .CON (got "${p.entityID || ""}")`,
+    );
+  } else {
+    if (p.entityID.slice(3, 23) !== root?.entityLei) {
+      dora03Issues.push(
+        `parameters.entityID LEI (${p.entityID.slice(3, 23)}) must match b_01.01[0].entityLei (${root?.entityLei || "missing"})`,
+      );
+    }
+    if (b.length > 1 && !p.entityID.endsWith(".CON")) {
+      dora03Issues.push(
+        `parameters.entityID must end with .CON when b_01.02 has ${b.length} entities`,
+      );
+    }
+  }
+  if (!date(period)) {
+    dora03Issues.push(
+      `parameters.refPeriod must be a valid YYYY-MM-DD date (got "${period || ""}")`,
+    );
+  }
   if (
-    !/^rs:[A-Z0-9]{18}\d\d\.(IND|CON)$/.test(p.entityID) ||
-    p.entityID.slice(3, 23) !== root?.entityLei ||
-    !date(period) ||
     !p.baseCurrency.startsWith("iso4217:") ||
-    !currency("eba_CU:" + p.baseCurrency.slice(8)) ||
-    p.decimalsMonetary !== "0" ||
-    (b.length > 1 && !p.entityID.endsWith(".CON"))
-  )
+    !currency("eba_CU:" + p.baseCurrency.slice(8))
+  ) {
+    dora03Issues.push(
+      `parameters.baseCurrency must be iso4217:<3-letter ISO 4217 code> (got "${p.baseCurrency || ""}")`,
+    );
+  }
+  if (p.decimalsMonetary !== "0") {
+    dora03Issues.push(
+      `parameters.decimalsMonetary must be "0" (got "${p.decimalsMonetary || ""}")`,
+    );
+  }
+  if (dora03Issues.length > 0)
     fail(
       3,
       "parameters",
       "Reporting parameters do not match the register.",
-      "Use rs:<LEI>.IND or .CON, an ISO date, iso4217:EUR and monetary decimals 0.",
+      dora03Issues.join("; ") +
+        ". Use rs:<LEI>.IND or .CON, an ISO date, iso4217:EUR and monetary decimals 0.",
     );
   if (!date(period) || root?.refPeriod !== period)
     fail(

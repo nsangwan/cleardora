@@ -1,6 +1,7 @@
 import { ids, schemas } from "./templates";
 
 const MAX_UNWRAP_DEPTH = 4;
+const MAX_JSON_STRING_LENGTH = 4 * 1024 * 1024;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const WRAPPER_KEYS = ["register", "payload", "data", "roi", "input"] as const;
 const PARAM_CONTAINER_KEYS = [
@@ -63,6 +64,7 @@ export function unwrapJson(value: unknown, maxDepth = MAX_UNWRAP_DEPTH): unknown
   let current = value;
   for (let depth = 0; depth < maxDepth; depth++) {
     if (typeof current !== "string") break;
+    if (current.length > MAX_JSON_STRING_LENGTH) break;
     const trimmed = current.trim();
     if (!trimmed) break;
     const first = trimmed[0];

@@ -144,7 +144,8 @@ const toolConfigs = [
   {
     name: "validate_dora_roi",
     title: "Validate DORA Register of Information",
-    description: "Check a DORA register against 30 preparation rules.",
+    description:
+      "Check a DORA register against 30 EBA 4.0 preparation rules. Pass { register: { parameters, tables } } where parameters.entityID matches b_01.01[0].entityLei (rs:<LEI>.IND or .CON) and parameters.refPeriod matches b_01.01[0].refPeriod (YYYY-MM-DD). Fetch a complete 30/30 passing example from GET https://dora.pistacks.com/api/sample.",
     key: "register",
     schema: register,
     annotations: {
@@ -158,7 +159,8 @@ const toolConfigs = [
   {
     name: "compile_dora_xbrl_csv",
     title: "Compile DORA xBRL-CSV Filing Package",
-    description: "Check and compile an EBA 4.0 ZIP using an export credit.",
+    description:
+      "Check and compile an EBA 4.0 xBRL-CSV ZIP package using an export credit. Pass { register: { parameters, tables } } with matching parameters and b_01.01/b_01.02 rows (see GET https://dora.pistacks.com/api/sample).",
     key: "register",
     schema: register,
     annotations: {
@@ -231,8 +233,12 @@ export async function mcp(
 ) {
   const { id, method, params } = body ?? {};
   const reply = (result: any) => Response.json({ jsonrpc: "2.0", id, result });
-  const err = (code: number, message: string) =>
-    Response.json({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
+  const err = (code: number, message: string, data?: Record<string, unknown>) =>
+    Response.json({
+      jsonrpc: "2.0",
+      id: id ?? null,
+      error: data ? { code, message, data } : { code, message },
+    });
   if (body?.jsonrpc !== "2.0" || typeof method !== "string")
     return err(-32600, "Invalid request");
   if (id === undefined) return new Response(null, { status: 202 });
@@ -259,7 +265,18 @@ export async function mcp(
     (i === 2 && leiArg === null) ||
     (i === 3 && !templateArg)
   )
-    return err(-32602, "Invalid tool or arguments");
+    return err(-32602, "Invalid tool or arguments", {
+      hint:
+        i < 0
+          ? "Unknown tool name. Call tools/list to inspect available tools."
+          : i < 2
+            ? "Pass { register: { parameters, tables } } with matching parameters.entityID (rs:<LEI>.IND|.CON), parameters.refPeriod (YYYY-MM-DD), parameters.baseCurrency (iso4217:EUR), and tables (b_01.01..b_99.01)."
+            : i === 2
+              ? 'Pass { lei: "5493001KJTIIGC8Y1R12" } with a 20-character ISO 17442 LEI string.'
+              : 'Pass { template: "b_01.01" } using one of the 15 EBA DORA 4.0 template IDs.',
+      sampleUrl: "https://dora.pistacks.com/api/sample",
+      ...(pro ? {} : { proUpgrade: proUpgrade(checkout, 1) }),
+    });
   let data;
   try {
     data = !(await quota())
