@@ -2,6 +2,12 @@ import registry from "../server.json";
 import { proUpgrade } from "./upgrade";
 import { ids, schemas } from "./templates";
 import { validateLei } from "./lei";
+import {
+  normalizeMcpArguments,
+  normalizeMcpLeiArg,
+  normalizeMcpRegisterArgs,
+  normalizeMcpTemplateArg,
+} from "./mcpNormalize";
 export const versions = ["2025-03-26", "2025-06-18", "2025-11-25"];
 export const serverInfo = { name: "cleardora", version: registry.version };
 const tableDescriptions: Record<string, string> = {
@@ -39,7 +45,45 @@ const tableDescriptions: Record<string, string> = {
 const register = {
   type: "object",
   description:
-    'Complete DORA Register of Information JSON object with EBA 4.0 reporting parameters and 15 template tables (as returned by GET /api/sample). Example: {"parameters":{"entityID":"rs:990000DORATEST000181.IND","refPeriod":"2026-12-31","baseCurrency":"iso4217:EUR","decimalsMonetary":"0","decimalsInteger":"0"},"tables":{"b_01.01":[...]}}.',
+    'Complete DORA Register of Information JSON object with EBA 4.0 reporting parameters and 15 template tables (GET https://dora.pistacks.com/api/sample returns a complete 30/30 valid example). parameters.entityID must match b_01.01[0].entityLei (rs:<20-char LEI>.IND for a single entity in b_01.02, or .CON when b_01.02 has >1 entity) and parameters.refPeriod must match b_01.01[0].refPeriod (YYYY-MM-DD).',
+  examples: [
+    {
+      parameters: {
+        entityID: "rs:990000DORATEST000133.IND",
+        refPeriod: "2026-12-31",
+        baseCurrency: "iso4217:EUR",
+        decimalsMonetary: "0",
+        decimalsInteger: "0",
+      },
+      tables: {
+        "b_01.01": [
+          {
+            entityLei: "990000DORATEST000133",
+            name: "Example Financial Entity",
+            country: "eba_GA:DE",
+            entityType: "eba_CT:x12",
+            nca: "BaFin",
+            refPeriod: "2026-12-31",
+          },
+        ],
+        "b_01.02": [
+          {
+            entityLei: "990000DORATEST000133",
+            name: "Example Financial Entity",
+            country: "eba_GA:DE",
+            entityType: "eba_CT:x12",
+            hierarchy: "eba_RP:x210",
+            parentLei: "",
+            lastUpdate: "2026-12-31",
+            inclusionDate: "2025-01-17",
+            deletionDate: "",
+            currency: "eba_CU:EUR",
+            totalAssets: "50000000",
+          },
+        ],
+      },
+    },
+  ],
   properties: {
     parameters: {
       type: "object",
@@ -49,8 +93,8 @@ const register = {
         entityID: {
           type: "string",
           description:
-            "Reporting entity identifier formatted as rs:<20-char LEI>.IND (individual) or rs:<20-char LEI>.CON (consolidated group), matching b_01.01[0].entityLei. Example: rs:990000DORATEST000181.IND.",
-          examples: ["rs:990000DORATEST000181.IND"],
+            "Reporting entity identifier formatted as rs:<20-char LEI>.IND (individual) or rs:<20-char LEI>.CON (consolidated group), matching b_01.01[0].entityLei. Example: rs:990000DORATEST000133.IND.",
+          examples: ["rs:990000DORATEST000133.IND"],
         },
         refPeriod: {
           type: "string",
@@ -204,13 +248,16 @@ export async function mcp(
   if (method === "tools/list") return reply({ tools });
   if (method !== "tools/call") return err(-32601, "Unknown method");
   const i = tools.findIndex((x) => x.name === params?.name),
-    args = params?.arguments;
+    args = normalizeMcpArguments(params?.arguments);
+  const registerArg = i >= 0 && i < 2 && args ? normalizeMcpRegisterArgs(args) : null;
+  const leiArg = i === 2 && args ? normalizeMcpLeiArg(args) : null;
+  const templateArg = i === 3 && args ? normalizeMcpTemplateArg(args) : null;
   if (
     i < 0 ||
     !args ||
-    (i < 2 && !args.register) ||
-    (i === 2 && typeof args.lei !== "string") ||
-    (i === 3 && !ids.includes(args.template))
+    (i < 2 && !registerArg) ||
+    (i === 2 && leiArg === null) ||
+    (i === 3 && !templateArg)
   )
     return err(-32602, "Invalid tool or arguments");
   let data;
@@ -218,10 +265,10 @@ export async function mcp(
     data = !(await quota())
       ? { error: "Monthly MCP quota reached." }
       : i === 3
-        ? schemas[args.template]
+        ? schemas[templateArg!]
         : i === 2
-          ? validateLei(args.lei)
-          : await run(args.register, i === 1);
+          ? validateLei(leiArg!)
+          : await run(registerArg, i === 1);
   } catch {
     data = {
       error: "Invalid register. Supply parameters and template arrays.",
