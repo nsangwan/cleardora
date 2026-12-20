@@ -45,6 +45,16 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
       JSON.stringify(v),
     );
   }
+  // One object per Polar grant. Duplicate and older deliveries cannot undo revocation.
+  recordGrant(at: number, granted: boolean) {
+    const prior = this.get<{ at: number; granted: boolean }>("grant");
+    if (
+      prior &&
+      (prior.at > at || (prior.at === at && (!prior.granted || granted)))
+    )
+      return;
+    this.put("grant", { at, granted });
+  }
   reserve(kind: "ai" | "compile" | "mcp", pro: boolean) {
     const k = kind + new Date().toISOString().slice(0, 7),
       used = this.get<number>(k) ?? 0;

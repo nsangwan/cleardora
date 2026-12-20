@@ -5,6 +5,7 @@
   "compatibility_flags": ["nodejs_compat"],
   "account_id": "ebab7ac149fc15a373ae1a6a7043f8c8",
   "routes": [
+    { "pattern": "cleardora.pistacks.com", "custom_domain": true },
     { "pattern": "dora.pistacks.com", "custom_domain": true },
     { "pattern": "dora.preps.in", "custom_domain": true }
   ],

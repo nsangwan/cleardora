@@ -50,7 +50,7 @@ const tableDescriptions: Record<string, string> = {
 const register = {
   type: "object",
   description:
-    'Complete DORA Register of Information JSON object with EBA 4.0 reporting parameters and 15 template tables (GET https://dora.pistacks.com/api/sample returns a complete 30/30 valid example). parameters.entityID must match b_01.01[0].entityLei (rs:<20-char LEI>.IND for a single entity in b_01.02, or .CON when b_01.02 has >1 entity) and parameters.refPeriod must match b_01.01[0].refPeriod (YYYY-MM-DD).',
+    "Complete DORA Register of Information JSON object with EBA 4.0 reporting parameters and 15 template tables (GET https://dora.pistacks.com/api/sample returns a complete 30/30 valid example). parameters.entityID must match b_01.01[0].entityLei (rs:<20-char LEI>.IND for a single entity in b_01.02, or .CON when b_01.02 has >1 entity) and parameters.refPeriod must match b_01.01[0].refPeriod (YYYY-MM-DD).",
   examples: [
     {
       parameters: {
@@ -301,13 +301,16 @@ function buildRepairHint(
   } else if (hasDora15) {
     summary =
       'Supply at least one ICT contractual arrangement in register.tables["b_02.01"] (aliases accepted: contracts, ictContracts, contractualArrangements, b_02_01, B_02.01, b0201; single object or array) with contractRef, arrangementType (eba_CO:x1–x3), currency (eba_CU:EUR), and annualExpense.';
-  } else if (hasDora03) {
-    summary =
-      'Align register.parameters (entityID as rs:<20-char LEI>.IND|.CON, refPeriod YYYY-MM-DD, baseCurrency iso4217:EUR, decimalsMonetary "0") with b_01.01[0].';
   } else if (failingRules.length > 0) {
     summary = `Fix failing DORA rules (${failingRules.join(", ")}) in register.tables and re-run validate_dora_roi. Fetch ${SAMPLE_URL} for a complete 30/30 passing register.`;
   } else {
     summary = `Pass { register: { parameters, tables } } with matching parameters and EBA 4.0 template arrays (b_01.01..b_99.01), or fetch ${SAMPLE_URL} for a complete 30/30 passing example.`;
+  }
+
+  if (hasDora03 || (toolIndex < 2 && !failingRules.length)) {
+    summary =
+      'Supply populated register.tables rows. Match register.parameters.entityID to b_01.01[0].entityLei as rs:<20-char LEI>.IND or .CON (use .CON for multiple entities in b_01.02). Match refPeriod to b_01.01[0].refPeriod (YYYY-MM-DD). Set baseCurrency to your ISO 4217 currency (e.g. iso4217:EUR) and decimalsMonetary to "0".' +
+      (hasDora15 ? " " + summary : "");
   }
 
   const minimalValidExample =
@@ -327,8 +330,7 @@ function buildRepairHint(
       : {
           upgrade: {
             plan: "ClearDORA Pro ($149/mo)",
-            polarCheckoutUrl:
-              validatePolarCheckoutUrl(checkout) ?? PRICING_URL,
+            polarCheckoutUrl: validatePolarCheckoutUrl(checkout) ?? PRICING_URL,
             wiseInvoiceUrl: WISE_INVOICE_URL,
             pricingUrl: PRICING_URL,
           },
@@ -367,7 +369,8 @@ export async function mcp(
   if (method !== "tools/call") return err(-32601, "Unknown method");
   const i = tools.findIndex((x) => x.name === params?.name),
     args = normalizeMcpArguments(params?.arguments);
-  const registerArg = i >= 0 && i < 2 && args ? normalizeMcpRegisterArgs(args) : null;
+  const registerArg =
+    i >= 0 && i < 2 && args ? normalizeMcpRegisterArgs(args) : null;
   const leiArg = i === 2 && args ? normalizeMcpLeiArg(args) : null;
   const templateArg = i === 3 && args ? normalizeMcpTemplateArg(args) : null;
   if (

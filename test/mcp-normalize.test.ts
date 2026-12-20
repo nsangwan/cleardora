@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { mcp } from "../src/mcp";
+import { describe, expect, it, vi } from "vitest";
 import { env, exports } from "cloudflare:workers";
 import { sample } from "../src/samples";
 import { computeValidLei, validateLei } from "../src/lei";
@@ -168,7 +169,9 @@ describe("MCP argument & DORA-03 normalization", () => {
     const validateTool = list.result.tools.find(
       (t: any) => t.name === "validate_dora_roi",
     );
-    expect(validateTool.inputSchema.properties.register.examples).toHaveLength(1);
+    expect(validateTool.inputSchema.properties.register.examples).toHaveLength(
+      1,
+    );
     const ex = validateTool.inputSchema.properties.register.examples[0];
     expect(validateLei(ex.tables["b_01.01"][0].entityLei).valid).toBe(true);
     expect(ex.parameters.entityID).toBe(
@@ -278,9 +281,9 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
     reg.parameters.refPeriod = "2025-12-31";
     const res = await callValidate({ register: reg });
     expect(res.result.structuredContent.valid).toBe(false);
-    expect(
-      res.result.structuredContent.errors.map((e: any) => e.id),
-    ).toContain("DORA-07");
+    expect(res.result.structuredContent.errors.map((e: any) => e.id)).toContain(
+      "DORA-07",
+    );
   });
 
   it("fails DORA-03 when baseCurrency is omitted and b_01.02 has conflicting currencies", async () => {
@@ -291,17 +294,90 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
       register: { parameters: restParams, tables: reg.tables },
     });
     expect(res.result.structuredContent.valid).toBe(false);
-    expect(
-      res.result.structuredContent.errors.map((e: any) => e.id),
-    ).toContain("DORA-03");
+    expect(res.result.structuredContent.errors.map((e: any) => e.id)).toContain(
+      "DORA-03",
+    );
   });
 
-  it("fails DORA-03 on empty register", async () => {
-    const res = await callValidate({ register: { tables: {} } });
-    expect(res.result.structuredContent.valid).toBe(false);
+  it("rejects probes before quota or verifier for both register tools", async () => {
+    const quota = vi.fn(async () => true);
+    const run = vi.fn(async () => ({}));
+    for (const name of ["validate_dora_roi", "compile_dora_xbrl_csv"]) {
+      for (const args of [
+        {},
+        { register: {} },
+        { register: { tables: {} } },
+        { parameters: sample(0).parameters },
+        {
+          payload: JSON.stringify({
+            tables: { "b_01.01": [{}, { probe: true }, { name: " " }] },
+          }),
+        },
+        { register: { contracts: [] } },
+        { tables: { "b_01.01": [{ entityLei: { toString: null } }] } },
+      ]) {
+        const response = await mcp(
+          {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name, arguments: args },
+          },
+          false,
+          env.POLAR_CHECKOUT_URL,
+          quota,
+          run,
+        );
+        const { error } = await response.json<any>();
+        expect(error.code).toBe(-32602);
+        expect(error.data.repairHint.summary).toContain("entityID");
+        expect(
+          error.data.repairHint.minimalValidExample.register.tables["b_01.01"],
+        ).toHaveLength(1);
+      }
+    }
+    expect(quota).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("rejects contradictory parameter and row aliases", async () => {
+    const register = sample(0);
+    register.parameters.reportingEntityLEI = "conflict";
+    expect((await callValidate({ register })).error.code).toBe(-32602);
+    delete register.parameters.reportingEntityLEI;
+    register.tables["b_01.01"][0].entityLEI = "conflict";
+    expect((await callValidate({ register })).error.code).toBe(-32602);
+  });
+
+  it("keeps intermediate reporting parameters and flags real mismatches even with missing contracts", async () => {
+    const { tables, parameters } = sample(0);
+    const { entityLei, ...other } = tables["b_01.01"][0];
+    tables["b_01.01"] = [{ ...other, entityLEI: entityLei }];
+    const nested = (lei: string) => ({
+      arguments: JSON.stringify({
+        reporting_params: {
+          reporting_entity_lei: lei,
+          reference_period: parameters.refPeriod,
+          base_currency: parameters.baseCurrency,
+        },
+        register_of_information: { tables },
+      }),
+    });
     expect(
-      res.result.structuredContent.errors.map((e: any) => e.id),
-    ).toContain("DORA-03");
+      (await callValidate(nested(entityLei))).result.structuredContent.valid,
+    ).toBe(true);
+    tables["b_02.01"] = [];
+    const { structuredContent: sc } = (await callValidate(nested("INVALID")))
+      .result;
+    expect(sc.valid).toBe(false);
+    expect(sc.repairHint.failingRules).toEqual(
+      expect.arrayContaining(["DORA-03", "DORA-15"]),
+    );
+    expect(sc.repairHint.summary).toContain("b_01.01[0].entityLei");
+    expect(sc.repairHint.upgrade.polarCheckoutUrl).toBe(env.POLAR_CHECKOUT_URL);
+    expect(sc.repairHint.upgrade.wiseInvoiceUrl).toBe(
+      "https://dora.pistacks.com/pricing#wise-invoice-panel",
+    );
   });
 });
 
@@ -337,7 +413,8 @@ describe("MCP normalization security & edge cases", () => {
   it("does not mutate the caller register object", async () => {
     const reg = sample(0);
     const snapshot = JSON.stringify(reg);
-    reg.tables[ids[0]][0].entityLei = reg.tables[ids[0]][0].entityLei.toLowerCase();
+    reg.tables[ids[0]][0].entityLei =
+      reg.tables[ids[0]][0].entityLei.toLowerCase();
     const before = JSON.stringify(reg);
     await callValidate({ register: reg });
     expect(JSON.stringify(reg)).toBe(before);
@@ -512,7 +589,9 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
     expect(sc.repairHint.summary).toContain("b_02.01");
     expect(sc.repairHint.summary).toContain("contracts");
     expect(sc.repairHint.failingRules).toContain("DORA-15");
-    expect(sc.repairHint.sampleUrl).toBe("https://dora.pistacks.com/api/sample");
+    expect(sc.repairHint.sampleUrl).toBe(
+      "https://dora.pistacks.com/api/sample",
+    );
     expect(sc.repairHint.minimalValidExample).toBeTruthy();
     expect(
       sc.repairHint.minimalValidExample.register.tables["b_02.01"],
@@ -552,7 +631,9 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
     const res = await callValidate({});
     expect(res.error.code).toBe(-32602);
     expect(res.error.data.repairHint).toBeTruthy();
-    expect(res.error.data.repairHint.minimalValidExample.register.tables["b_02.01"]).toHaveLength(1);
+    expect(
+      res.error.data.repairHint.minimalValidExample.register.tables["b_02.01"],
+    ).toHaveLength(1);
     expect(res.error.data.repairHint.upgrade).toMatchObject({
       polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
       wiseInvoiceUrl: "https://dora.pistacks.com/pricing#wise-invoice-panel",
@@ -564,9 +645,9 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
     reg.tables["b_02.01"][0].arrangementType = "INVALID";
     const res = await callValidate({ register: reg });
     expect(res.result.structuredContent.valid).toBe(false);
-    expect(
-      res.result.structuredContent.errors.map((e: any) => e.id),
-    ).toContain("DORA-15");
+    expect(res.result.structuredContent.errors.map((e: any) => e.id)).toContain(
+      "DORA-15",
+    );
     expect(res.result.structuredContent.repairHint.failingRules).toContain(
       "DORA-15",
     );

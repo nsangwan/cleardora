@@ -5,7 +5,16 @@ const MAX_JSON_STRING_LENGTH = 4 * 1024 * 1024;
 const MAX_KEYS_PER_OBJECT = 500;
 const MAX_ROWS_PER_TABLE = 10_000;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const WRAPPER_KEYS = ["register", "payload", "data", "roi", "input"] as const;
+const WRAPPER_KEYS = [
+  "register",
+  "payload",
+  "data",
+  "roi",
+  "input",
+  "arguments",
+  "registerOfInformation",
+  "register_of_information",
+] as const;
 const CONTRACT_TABLE_ALIASES = new Set([
   "contracts",
   "ictcontracts",
@@ -17,6 +26,8 @@ const CONTRACT_TABLE_ALIASES = new Set([
 const PARAM_CONTAINER_KEYS = [
   "parameters",
   "params",
+  "reportingParams",
+  "reporting_params",
   "reportingParameters",
   "reporting_parameters",
 ] as const;
@@ -26,6 +37,10 @@ const PARAM_ALIASES: Record<string, readonly string[]> = {
     "entityID",
     "entityId",
     "entity_id",
+    "reportingEntityLEI",
+    "reportingEntityLei",
+    "reporting_entity_lei",
+    "reportingEntityID",
     "reportingEntityId",
     "reporting_entity_id",
     "entityLei",
@@ -35,6 +50,8 @@ const PARAM_ALIASES: Record<string, readonly string[]> = {
   refPeriod: [
     "refPeriod",
     "ref_period",
+    "referencePeriod",
+    "reference_period",
     "referenceDate",
     "reference_date",
     "reportingDate",
@@ -52,7 +69,6 @@ const PARAM_ALIASES: Record<string, readonly string[]> = {
   decimalsInteger: ["decimalsInteger", "decimals_integer"],
 };
 
-const ALL_PARAM_KEYS = new Set(Object.values(PARAM_ALIASES).flat());
 const ID_SET = new Set(ids);
 const DATE_FIELD_RE = /Date$|^lastAudit$|^lastUpdate$|^refPeriod$/;
 const LEI_FIELD_RE = /Lei$/;
@@ -103,7 +119,10 @@ function isEmptyTableValue(value: unknown): boolean {
   return Array.isArray(unwrapped) && unwrapped.length === 0;
 }
 
-export function unwrapJson(value: unknown, maxDepth = MAX_UNWRAP_DEPTH): unknown {
+export function unwrapJson(
+  value: unknown,
+  maxDepth = MAX_UNWRAP_DEPTH,
+): unknown {
   let current = value;
   for (let depth = 0; depth < maxDepth; depth++) {
     if (typeof current !== "string") break;
@@ -123,15 +142,12 @@ export function unwrapJson(value: unknown, maxDepth = MAX_UNWRAP_DEPTH): unknown
   return current;
 }
 
-function hasRegisterShape(obj: Record<string, unknown>): boolean {
+function hasTables(obj: Record<string, unknown>): boolean {
   if (
     getOwn(obj, "tables") !== undefined ||
     getOwn(obj, "templates") !== undefined
   )
     return true;
-  for (const key of PARAM_CONTAINER_KEYS) {
-    if (getOwn(obj, key) !== undefined) return true;
-  }
   for (const key of Object.keys(obj)) {
     if (canonicalTableId(key) !== null) return true;
   }
@@ -142,15 +158,17 @@ function toSnakeCase(camel: string): string {
   return camel.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase());
 }
 
-const SCHEMA_SNAKE_MAPS: Record<string, Map<string, string>> =
-  Object.fromEntries(
-    ids.map((id) => [
-      id,
-      new Map(
-        schemas[id].columns.map(({ field }) => [toSnakeCase(field), field]),
-      ),
-    ]),
-  );
+const ROW_ALIASES: Record<string, Map<string, string>> = Object.fromEntries(
+  ids.map((id) => [
+    id,
+    new Map(
+      schemas[id].columns.flatMap(({ field }) => [
+        [toSnakeCase(field), field] as const,
+        [field.toLowerCase(), field] as const,
+      ]),
+    ),
+  ]),
+);
 
 function normalizeIsoDate(raw: string): string {
   const trimmed = raw.trim();
@@ -164,38 +182,40 @@ function normalizeTableCurrency(raw: string): string {
   return m ? "eba_CU:" + m[1].toUpperCase() : trimmed;
 }
 
-const ROW_BOUNDS_EXCEEDED = Symbol("ROW_BOUNDS_EXCEEDED");
+const INVALID_ROW = Symbol("INVALID_ROW");
 
 function normalizeRow(id: string, rawRow: unknown): unknown {
   const unwrapped = unwrapJson(rawRow, 2);
   if (!isPlainObject(unwrapped)) return unwrapped;
-  if (exceedsKeyCap(unwrapped)) return ROW_BOUNDS_EXCEEDED;
+  if (exceedsKeyCap(unwrapped)) return INVALID_ROW;
 
-  const snakeMap = SCHEMA_SNAKE_MAPS[id];
+  const aliases = ROW_ALIASES[id];
   const out: Record<string, unknown> = {};
 
-  // First map snake_case aliases so explicit canonical/column keys take precedence
+  // Reject ambiguous input instead of choosing a value by JSON key order.
   for (const key of Object.keys(unwrapped)) {
     const lower = key.toLowerCase();
     if (FORBIDDEN_KEYS.has(key) || FORBIDDEN_KEYS.has(lower)) continue;
-    const val = unwrapped[key];
-    const canonical = snakeMap.get(lower);
-    if (canonical && !Object.hasOwn(out, canonical)) {
-      out[canonical] = val;
-    }
-  }
-  for (const key of Object.keys(unwrapped)) {
-    if (FORBIDDEN_KEYS.has(key)) continue;
-    out[key] = unwrapped[key];
+    const canonical = aliases.get(lower) ?? key;
+    if (Object.hasOwn(out, canonical) && out[canonical] !== unwrapped[key])
+      return INVALID_ROW;
+    out[canonical] = unwrapped[key];
   }
 
   for (const { column, field } of schemas[id].columns) {
+    if (
+      Object.hasOwn(out, field) &&
+      Object.hasOwn(out, column) &&
+      out[field] !== out[column]
+    )
+      return INVALID_ROW;
     const rawVal = Object.hasOwn(out, field)
       ? out[field]
       : Object.hasOwn(out, column)
         ? out[column]
         : undefined;
     if (rawVal === undefined || rawVal === null) continue;
+    if (typeof rawVal === "object") return INVALID_ROW;
     let str = String(rawVal);
 
     if (DATE_FIELD_RE.test(field)) {
@@ -223,16 +243,18 @@ function normalizeRow(id: string, rawRow: unknown): unknown {
 
 function extractRawParams(
   sources: Record<string, unknown>[],
-): Record<string, string> {
+): Record<string, string> | null {
   const result: Record<string, string> = {};
   for (const [canonical, aliases] of Object.entries(PARAM_ALIASES)) {
     for (const src of sources) {
       let found: unknown;
       for (const alias of aliases) {
         const v = getOwn(src, alias);
+        if (v !== null && typeof v === "object") return null;
         if (v !== undefined && v !== null && String(v).trim() !== "") {
+          if (found !== undefined && String(found).trim() !== String(v).trim())
+            return null;
           found = v;
-          break;
         }
       }
       if (found !== undefined) {
@@ -308,20 +330,31 @@ function unwrapForKey(
   return undefined;
 }
 
-export function normalizeMcpArguments(rawArgs: unknown): Record<string, unknown> | null {
+export function normalizeMcpArguments(
+  rawArgs: unknown,
+): Record<string, unknown> | null {
   const unwrapped = unwrapJson(rawArgs);
   if (!isPlainObject(unwrapped) || exceedsKeyCap(unwrapped)) return null;
   return unwrapped;
 }
 
-export function normalizeMcpTemplateArg(args: Record<string, unknown>): string | null {
-  const raw = unwrapForKey(args, ["template", "templateId", "template_id", "id"]);
+export function normalizeMcpTemplateArg(
+  args: Record<string, unknown>,
+): string | null {
+  const raw = unwrapForKey(args, [
+    "template",
+    "templateId",
+    "template_id",
+    "id",
+  ]);
   if (typeof raw !== "string") return null;
   const matched = canonicalTableId(raw);
   return matched && matched.priority >= 2 ? matched.id : null;
 }
 
-export function normalizeMcpLeiArg(args: Record<string, unknown>): string | null {
+export function normalizeMcpLeiArg(
+  args: Record<string, unknown>,
+): string | null {
   const raw = unwrapForKey(args, ["lei", "entityLei", "entity_lei", "LEI"]);
   if (typeof raw !== "string") return null;
   return raw.trim();
@@ -330,57 +363,19 @@ export function normalizeMcpLeiArg(args: Record<string, unknown>): string | null
 export function normalizeMcpRegisterArgs(
   args: Record<string, unknown>,
 ): Record<string, unknown> | null {
-  if (exceedsKeyCap(args)) return null;
-  // Collect parameter sources from outer args before unwrapping
-  const outerParamContainers: Record<string, unknown>[] = [];
-  for (const key of PARAM_CONTAINER_KEYS) {
-    const candidate = unwrapJson(getOwn(args, key));
-    if (isPlainObject(candidate)) {
-      if (exceedsKeyCap(candidate)) return null;
-      outerParamContainers.push(candidate);
-    }
-  }
-  const outerDirectParams: Record<string, unknown> = {};
-  for (const key of Object.keys(args)) {
-    if (ALL_PARAM_KEYS.has(key) && !FORBIDDEN_KEYS.has(key)) {
-      outerDirectParams[key] = args[key];
-    }
-  }
-
-  // Locate the register object, unwrapping nested wrapper envelopes safely
-  let current: unknown = args;
-  let foundWrapper = false;
-  for (let depth = 0; depth < MAX_UNWRAP_DEPTH; depth++) {
-    current = unwrapJson(current);
+  // Keep reporting parameters even when an intermediate envelope wraps the tables.
+  const envelopes: Record<string, unknown>[] = [];
+  let current = args;
+  while (true) {
     if (!isPlainObject(current) || exceedsKeyCap(current)) return null;
-
-    if (depth > 0 && hasRegisterShape(current)) break;
-
-    let next: unknown;
-    for (const wk of WRAPPER_KEYS) {
-      const v = getOwn(current, wk);
-      if (v !== undefined && v !== null) {
-        next = v;
-        foundWrapper = true;
-        break;
-      }
-    }
-    if (next !== undefined) {
-      current = next;
-      continue;
-    }
-
-    if (hasRegisterShape(current)) break;
-    return null;
+    envelopes.unshift(current);
+    const wrapper = WRAPPER_KEYS.find((key) => getOwn(current, key) != null);
+    if (!wrapper || (current !== args && hasTables(current))) break;
+    if (envelopes.length > MAX_UNWRAP_DEPTH) return null;
+    const next = unwrapJson(getOwn(current, wrapper));
+    if (!isPlainObject(next)) return null;
+    current = next;
   }
-
-  current = unwrapJson(current);
-  if (!isPlainObject(current) || exceedsKeyCap(current)) return null;
-  const stillWrapped = WRAPPER_KEYS.some(
-    (wk) => getOwn(current as Record<string, unknown>, wk) !== undefined,
-  );
-  if (stillWrapped && !hasRegisterShape(current)) return null;
-  if (!foundWrapper && !hasRegisterShape(current)) return null;
 
   // Build normalized tables map (case-insensitive table IDs, DORA aliases, unwrapped JSON, single-object contracts)
   const rawTablesField =
@@ -440,11 +435,7 @@ export function normalizeMcpRegisterArgs(
 
   if (!collectTables(tableSource, false)) return null;
   if (tableSource !== current && !collectTables(current, true)) return null;
-  if (
-    args !== current &&
-    args !== tableSource &&
-    !collectTables(args, true)
-  ) {
+  if (args !== current && args !== tableSource && !collectTables(args, true)) {
     return null;
   }
 
@@ -468,32 +459,41 @@ export function normalizeMcpRegisterArgs(
     const normalizedRows: unknown[] = [];
     for (const r of rawRows) {
       const normalized = normalizeRow(id, r);
-      if (normalized === ROW_BOUNDS_EXCEEDED) return null;
+      if (normalized === INVALID_ROW) return null;
       normalizedRows.push(normalized);
     }
     tables[id] = normalizedRows;
   }
 
-  // Extract parameters in priority order:
-  // 1. register.parameters / params / reportingParameters
-  // 2. outer args.parameters / params / reportingParameters
-  // 3. direct parameter fields on register
-  // 4. direct parameter fields on outer args
+  // Only recognized, populated cells constitute a register. Check before
+  // deriving any values so probes cannot consume quota or reach telemetry.
+  const hasCells = ids.some((id) => {
+    const rows = tables[id];
+    return (
+      Array.isArray(rows) &&
+      rows.some(
+        (row) =>
+          isPlainObject(row) &&
+          schemas[id].columns.some(({ field }) => {
+            const value = getOwn(row, field);
+            return typeof value === "string" && value.trim() !== "";
+          }),
+      )
+    );
+  });
+  if (!hasCells) return null;
+
   const paramSources: Record<string, unknown>[] = [];
-  for (const key of PARAM_CONTAINER_KEYS) {
-    const candidate = unwrapJson(getOwn(current, key));
-    if (isPlainObject(candidate)) {
-      if (exceedsKeyCap(candidate)) return null;
+  for (const envelope of envelopes) {
+    for (const key of PARAM_CONTAINER_KEYS) {
+      const candidate = unwrapJson(getOwn(envelope, key));
+      if (candidate == null) continue;
+      if (!isPlainObject(candidate) || exceedsKeyCap(candidate)) return null;
       paramSources.push(candidate);
     }
   }
-  paramSources.push(...outerParamContainers);
-  paramSources.push(current);
-  if (Object.keys(outerDirectParams).length > 0) {
-    paramSources.push(outerDirectParams);
-  }
-
-  const rawParams = extractRawParams(paramSources);
+  const rawParams = extractRawParams([...paramSources, ...envelopes]);
+  if (!rawParams) return null;
 
   const b0101 = Array.isArray(tables["b_01.01"]) ? tables["b_01.01"] : [];
   const b0102 = Array.isArray(tables["b_01.02"]) ? tables["b_01.02"] : [];
@@ -501,7 +501,9 @@ export function normalizeMcpRegisterArgs(
   const isConsolidated = b0102.length > 1;
 
   const rootLei = rootRow
-    ? String(rootRow.entityLei ?? rootRow.c0010 ?? "").trim().toUpperCase()
+    ? String(rootRow.entityLei ?? rootRow.c0010 ?? "")
+        .trim()
+        .toUpperCase()
     : "";
   const rootRefPeriod = rootRow
     ? normalizeIsoDate(String(rootRow.refPeriod ?? rootRow.c0060 ?? ""))

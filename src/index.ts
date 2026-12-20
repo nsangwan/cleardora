@@ -1,3 +1,4 @@
+import { polarWebhook } from "./polar";
 export { DoraWorkspaceDO } from "./workspace";
 import registry from "../server.json";
 import { Buffer } from "node:buffer";
@@ -23,6 +24,7 @@ import {
   sanitizeOpsMessage,
 } from "./opsTelemetry";
 type Bindings = Env & {
+  POLAR_WEBHOOK_SECRET?: string;
   POLAR_BENEFIT_ID?: string;
   POLAR_ORGANIZATION_ID?: string;
   PRO_KEY?: string;
@@ -83,6 +85,8 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     post = req.method === "POST",
     get = req.method === "GET" || req.method === "HEAD",
     live = url.origin === base;
+  if (path === "/api/webhooks/polar") return polarWebhook(req, env);
+  if (path === "/health" && get) return json({ ok: true });
   if (req.method === "OPTIONS" && path === "/.well-known/mcp/server-card.json")
     return new Response(null, { status: 204, headers: corsHeaders });
   const legacy = url.hostname === "dora.preps.in";

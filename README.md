@@ -36,3 +36,12 @@ Pro activation defaults to email. Set POLAR_ORGANIZATION_ID and POLAR_BENEFIT_ID
 Downloads expire after 24 hours. Treat package URLs, owner keys and supplier links as secrets. Supplier invitations store a snapshot in SQLite. Load submitted answers before creating invitations for a changed snapshot. Replacing a workspace snapshot invalidates earlier invitations. Keep the browser session open or retain the owner key securely. Badges are opt-in self-submitted preflight results. They do not verify entity ownership.
 
 Run npx wrangler deploy to deploy. A v-prefixed Git tag starts the OIDC publication workflow. Match server.json to the release version before tagging.
+
+### Polar Pro fulfillment
+
+1. In the live Polar organization, confirm the ClearDORA Pro product grants the license key benefit identified by `POLAR_BENEFIT_ID`. Confirm `POLAR_ORGANIZATION_ID` matches that organization.
+2. In [Settings → Webhooks](https://polar.sh/docs/integrate/webhooks/endpoints), add an endpoint at `https://cleardora.pistacks.com/api/webhooks/polar`. Select **Raw** and subscribe to `benefit_grant.created`, `benefit_grant.updated`, `benefit_grant.cycled` and `benefit_grant.revoked`. Save the endpoint.
+3. Run `npx wrangler secret put POLAR_WEBHOOK_SECRET` in this repository. Paste the endpoint signing secret unchanged into the hidden prompt. Until configured, POSTs within the size limit return 401.
+4. Redeliver a matching benefit event from Polar and confirm HTTP 200 in the delivery log. Check the issued license with the existing license validation flow. A 200 for an unrelated benefit only acknowledges delivery.
+
+Polar issues the license and remains authoritative for Pro access. The Worker verifies the signature over the original bytes within five minutes and records the latest grant status and event timestamp in a Durable Object keyed by a hash of the grant ID. Replays and older events cannot overwrite newer state. No license, customer details or raw webhook body are retained in the ledger.
