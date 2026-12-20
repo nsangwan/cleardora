@@ -50,7 +50,7 @@ const tableDescriptions: Record<string, string> = {
 const register = {
   type: "object",
   description:
-    "Complete DORA Register of Information JSON object with EBA 4.0 reporting parameters and 15 template tables (GET https://dora.pistacks.com/api/sample returns a complete 30/30 valid example). parameters.entityID must match b_01.01[0].entityLei (rs:<20-char LEI>.IND for a single entity in b_01.02, or .CON when b_01.02 has >1 entity) and parameters.refPeriod must match b_01.01[0].refPeriod (YYYY-MM-DD).",
+    "Complete DORA Register of Information JSON object with EBA 4.0 reporting parameters and 15 template tables (GET https://cleardora.pistacks.com/api/sample returns a complete 30/30 valid example). parameters.entityID must match b_01.01[0].entityLei (rs:<20-char LEI>.IND for a single entity in b_01.02, or .CON when b_01.02 has >1 entity) and parameters.refPeriod must match b_01.01[0].refPeriod (YYYY-MM-DD).",
   examples: [
     {
       parameters: {
@@ -150,7 +150,7 @@ const toolConfigs = [
     name: "validate_dora_roi",
     title: "Validate DORA Register of Information",
     description:
-      "Check a DORA register against 30 EBA 4.0 preparation rules. Pass { register: { parameters, tables } } where parameters.entityID matches b_01.01[0].entityLei (rs:<LEI>.IND or .CON) and parameters.refPeriod matches b_01.01[0].refPeriod (YYYY-MM-DD). Fetch a complete 30/30 passing example from GET https://dora.pistacks.com/api/sample.",
+      "Check a DORA register against 30 EBA 4.0 preparation rules. Pass { register: { parameters, tables } } where parameters.entityID matches b_01.01[0].entityLei (rs:<LEI>.IND or .CON) and parameters.refPeriod matches b_01.01[0].refPeriod (YYYY-MM-DD). Fetch a complete 30/30 passing example from GET https://cleardora.pistacks.com/api/sample.",
     key: "register",
     schema: register,
     annotations: {
@@ -165,7 +165,7 @@ const toolConfigs = [
     name: "compile_dora_xbrl_csv",
     title: "Compile DORA xBRL-CSV Filing Package",
     description:
-      "Check and compile an EBA 4.0 xBRL-CSV ZIP package using an export credit. Pass { register: { parameters, tables } } with matching parameters and b_01.01/b_01.02 rows (see GET https://dora.pistacks.com/api/sample).",
+      "Check and compile an EBA 4.0 xBRL-CSV ZIP package using an export credit. Pass { register: { parameters, tables } } with matching parameters and b_01.01/b_01.02 rows (see GET https://cleardora.pistacks.com/api/sample).",
     key: "register",
     schema: register,
     annotations: {
@@ -229,7 +229,7 @@ export const tools = toolConfigs.map(
     annotations,
   }),
 );
-const SAMPLE_URL = "https://dora.pistacks.com/api/sample";
+const SAMPLE_URL = "https://cleardora.pistacks.com/api/sample";
 
 const MINIMAL_VALID_REGISTER_EXAMPLE = {
   register: {
@@ -340,18 +340,57 @@ function buildRepairHint(
 
 export async function mcp(
   body: any,
-  pro: boolean,
+  access: boolean | (() => Promise<boolean>),
   checkout: string,
   quota: () => Promise<boolean>,
   run: (input: any, compile: boolean) => Promise<any>,
 ) {
+  let pro = access === true;
   const { id, method, params } = body ?? {};
-  const reply = (result: any) => Response.json({ jsonrpc: "2.0", id, result });
+  const reply = (result: any) => {
+    if (method !== "ping") {
+      const polarCheckoutUrl = validatePolarCheckoutUrl(checkout);
+      result._meta = {
+        upgrade: {
+          plan: "ClearDORA Pro",
+          monthlyUsd: 149,
+          pricingUrl: PRICING_URL,
+          polarCheckoutUrl,
+          checkoutUrl: polarCheckoutUrl
+            ? new URL("/checkout/pro", PRICING_URL).href
+            : null,
+          wiseInvoiceUrl: WISE_INVOICE_URL,
+          wiseIntakeUrl: new URL("/api/v1/lead", PRICING_URL).href,
+          limits: {
+            free: {
+              monthlyMcpCalls: 100,
+              monthlyExports: 2,
+              monthlyAi: 2,
+              entities: 1,
+              contracts: 10,
+            },
+            pro: {
+              monthlyMcpCalls: 10000,
+              monthlyExports: "unlimited",
+              monthlyAi: 100,
+            },
+          },
+        },
+      };
+    }
+    return Response.json({ jsonrpc: "2.0", id, result });
+  };
   const err = (code: number, message: string, data?: Record<string, unknown>) =>
     Response.json({
       jsonrpc: "2.0",
       id: id ?? null,
       error: data ? { code, message, data } : { code, message },
+    });
+  if (id != null && typeof id !== "string" && typeof id !== "number")
+    return Response.json({
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32600, message: "Invalid request" },
     });
   if (body?.jsonrpc !== "2.0" || typeof method !== "string")
     return err(-32600, "Invalid request");
@@ -377,7 +416,7 @@ export async function mcp(
     i < 0 ||
     !args ||
     (i < 2 && !registerArg) ||
-    (i === 2 && leiArg === null) ||
+    (i === 2 && !leiArg) ||
     (i === 3 && !templateArg)
   )
     return err(-32602, "Invalid tool or arguments", {
@@ -393,6 +432,13 @@ export async function mcp(
       ...(i >= 0 ? { repairHint: buildRepairHint(checkout, pro, i) } : {}),
       ...(pro ? {} : { proUpgrade: proUpgrade(checkout, 1) }),
     });
+  if (typeof access === "function") {
+    try {
+      pro = await access();
+    } catch {
+      return err(-32603, "License verification unavailable");
+    }
+  }
   let data;
   try {
     data = !(await quota())

@@ -11,7 +11,7 @@ it("sends one /api/v1/intent call per delegated click, suppresses duplicate beac
   const post = vi.fn(async () => Response.json({ ok: true }));
   vi.stubGlobal("fetch", post);
   vi.stubGlobal("navigator", {});
-  vi.stubGlobal("location", new URL("https://dora.pistacks.com/docs"));
+  vi.stubGlobal("location", new URL("https://cleardora.pistacks.com/docs"));
   vi.stubGlobal("localStorage", { getItem: () => null });
   vi.stubGlobal("document", {
     getElementById: () => null,
@@ -123,7 +123,7 @@ it("sends one /api/v1/intent call per delegated click, suppresses duplicate beac
 
 it("offers Polar Pro and Wise B2B invoice in the result panel after verification and compilation", async () => {
   const html = await (
-    await exports.default.fetch("https://dora.pistacks.com/")
+    await exports.default.fetch("https://cleardora.pistacks.com/")
   ).text();
   expect(html).toContain(
     'href="' + env.POLAR_CHECKOUT_URL + '" data-upgrade-cta="post_run_pro"',
@@ -141,7 +141,7 @@ it("offers Polar Pro and Wise B2B invoice in the result panel after verification
       replaceChildren() {},
       click() {},
     });
-  vi.stubGlobal("location", new URL("https://dora.pistacks.com/?checkout=success"));
+  vi.stubGlobal("location", new URL("https://cleardora.pistacks.com/?checkout=success"));
   vi.stubGlobal("document", {
     addEventListener() {},
     querySelectorAll: () => [],

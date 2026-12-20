@@ -1,5 +1,34 @@
 import { hash } from "./compiler";
-const limit = 256 * 1024;
+import { emitOps, OPS_APP } from "./opsTelemetry";
+
+const validId = (id: unknown): id is string =>
+  typeof id === "string" && /^[\w-]{1,128}$/.test(id);
+
+function billingKey(data: { subscription_id?: unknown; order_id?: unknown }) {
+  if (validId(data.subscription_id))
+    return "subscription:" + hash(data.subscription_id);
+  if (validId(data.order_id)) return "order:" + hash(data.order_id);
+}
+
+// Polar authenticates the bearer. Only its validated key ID may select a grant.
+export async function grantAllows(
+  env: Env & { POLAR_WEBHOOK_SECRET?: string },
+  id: unknown,
+) {
+  if (!validId(id)) return false;
+  const license = hash(id);
+  const grant = await env.DORA_DO.getByName("license:" + license).linkedGrant();
+  // Before endpoint setup, preserve online validation for existing customers.
+  // Once enabled, incomplete or pending webhook writes cannot confer access.
+  if (!grant) return !env.POLAR_WEBHOOK_SECRET?.trim();
+  const state = await env.DORA_DO.getByName("polar:" + grant).entitlement(
+    license,
+  );
+  return (
+    state.granted &&
+    (!state.billing || !(await env.DORA_DO.getByName(state.billing).refunded()))
+  );
+}
 const encoder = new TextEncoder();
 const events = new Set([
   "benefit_grant.created",
@@ -18,11 +47,11 @@ function reply(status: number) {
   });
 }
 
-async function readBody(req: Request) {
+export async function readBody(req: Request, limit = 256 * 1024) {
   if (Number(req.headers.get("content-length")) > limit) return reply(413);
   const reader = req.body?.getReader();
   if (!reader) return new Uint8Array();
-  const bytes = new Uint8Array(limit);
+  let bytes = new Uint8Array(Math.min(limit, 16384));
   let size = 0;
   try {
     while (true) {
@@ -31,6 +60,13 @@ async function readBody(req: Request) {
       if (size + value.length > limit) {
         void reader.cancel().catch(() => {});
         return reply(413);
+      }
+      if (size + value.length > bytes.length) {
+        const next = new Uint8Array(
+          Math.min(limit, Math.max(bytes.length * 2, size + value.length)),
+        );
+        next.set(bytes);
+        bytes = next;
       }
       bytes.set(value, size);
       size += value.length;
@@ -119,7 +155,11 @@ function eventNanoseconds(timestamp: unknown): bigint | null {
 
 export async function polarWebhook(
   req: Request,
-  env: Env & { POLAR_WEBHOOK_SECRET?: string; POLAR_BENEFIT_ID?: string },
+  env: Pick<Env, "DORA_DO" | "POLAR_PRODUCT_ID"> & {
+    POLAR_WEBHOOK_SECRET?: string;
+    POLAR_BENEFIT_ID?: string;
+  },
+  ctx?: ExecutionContext,
 ) {
   if (req.method !== "POST") return reply(405);
   const bytes = await readBody(req);
@@ -136,16 +176,48 @@ export async function polarWebhook(
     return reply(400);
   }
   if (typeof event?.type !== "string") return reply(400);
-  if (!events.has(event.type)) return reply(200);
   const { data, timestamp } = event;
+  if (event.type === "order.paid" || event.type === "order.refunded") {
+    if (!env.POLAR_PRODUCT_ID) return reply(503);
+    if (data?.product_id !== env.POLAR_PRODUCT_ID) return reply(200);
+    const created = eventNanoseconds(data.created_at);
+    if (!validId(data.id) || created === null) return reply(400);
+    const refunded = event.type === "order.refunded";
+    if (
+      refunded
+        ? data.status !== "refunded"
+        : data.status !== "paid" ||
+          data.paid !== true ||
+          !(data.total_amount > 0)
+    )
+      return reply(200);
+    const billing = billingKey({ ...data, order_id: data.id })!;
+    try {
+      const paid = await env.DORA_DO.getByName(billing).recordOrder(
+        hash(data.id),
+        created.toString(),
+        refunded,
+      );
+      if (paid)
+        emitOps(ctx, req, {
+          app: OPS_APP,
+          kind: "funnel",
+          stage: "checkout_paid",
+          route: "/api/webhooks/polar",
+        });
+      return reply(200);
+    } catch {
+      return reply(503);
+    }
+  }
+  if (!events.has(event.type)) return reply(200);
   if (!env.POLAR_BENEFIT_ID) return reply(503);
   if (typeof data?.benefit_id !== "string") return reply(400);
   if (data.benefit_id !== env.POLAR_BENEFIT_ID) return reply(200);
   const at = eventNanoseconds(timestamp);
   if (
     at === null ||
-    typeof data.id !== "string" ||
-    !/^[\w-]{1,128}$/.test(data.id) ||
+    !validId(data.id) ||
     typeof data.is_granted !== "boolean" ||
     typeof data.is_revoked !== "boolean"
   )
@@ -155,10 +227,22 @@ export async function polarWebhook(
     data.is_granted &&
     !data.is_revoked;
   try {
-    await env.DORA_DO.getByName("polar:" + hash(data.id)).recordGrant(
+    const grant = hash(data.id);
+    const keyId =
+      data.properties?.license_key_id ??
+      (!granted ? data.previous_properties?.license_key_id : undefined);
+    const license = validId(keyId) ? hash(keyId) : undefined;
+    await env.DORA_DO.getByName("polar:" + grant).recordGrant(
       at.toString(),
       granted,
+      license,
+      billingKey(data),
     );
+    if (license)
+      await env.DORA_DO.getByName("license:" + license).linkLicense(
+        grant,
+        at.toString(),
+      );
     return reply(200);
   } catch {
     return reply(503);

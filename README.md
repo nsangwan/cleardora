@@ -1,6 +1,6 @@
 # ClearDORA
 
-[ClearDORA](https://dora.pistacks.com) checks EU DORA registers and prepares xBRL-CSV packages. The 30 checks are a technical preparation profile. They do not constitute regulatory assurance, official EBA rule execution or a submission to an NCA.
+[ClearDORA](https://cleardora.pistacks.com) checks EU DORA registers and prepares xBRL-CSV packages. The 30 checks are a technical preparation profile. They do not constitute regulatory assurance, official EBA rule execution or a submission to an NCA.
 
 ## Development
 
@@ -29,9 +29,9 @@ Wrangler serves the local app on port 5101. AI requests may consume remote resou
 
 POST register JSON to /api/validate or /api/compile. The compiler returns a filename, manifest, digest, base64 ZIP and temporary download URL. Send ZIP bytes to /api/validate-zip?filename=... or use a multipart file field. POST text and an optional ai boolean to /api/extract as JSON. AI uses Workers AI only on explicit request when local parsing cannot produce a register.
 
-Use Streamable HTTP at https://dora.pistacks.com/mcp and discover the tools at /.well-known/mcp.json. Free usage is metered by hashed IP, shared across HTTP and MCP. Pro uses a hashed Bearer license. Monthly MCP limits are 100 free and 10,000 Pro. AI budgets are 2 and 100. Free exports are limited to 2 per month, 1 entity and 10 contracts. Unlimited Pro exports remain subject to Worker resource limits. Keep requests and expanded archives within 8 MiB and supplier snapshots within SQLite row limits.
+Use Streamable HTTP at https://cleardora.pistacks.com/mcp and discover the tools at /.well-known/mcp.json. Free usage is metered by hashed IP, shared across HTTP and MCP. Pro uses a hashed Bearer license. Monthly MCP limits are 100 free and 10,000 Pro. AI budgets are 2 and 100. Free exports are limited to 2 per month, 1 entity and 10 contracts. Unlimited Pro exports remain subject to Worker resource limits. Keep requests and expanded archives within 8 MiB and supplier snapshots within SQLite row limits.
 
-Pro activation defaults to email. Set POLAR_ORGANIZATION_ID and POLAR_BENEFIT_ID for Polar validation, or configure PRO_KEY as a Worker secret for a manually issued license. Never commit keys.
+POST /api/v1/entitlement with Authorization Bearer and the Polar license key. Only the caller’s Pro flag is returned. GET /checkout/pro and /api/checkout/pro count a single upgrade click and redirect to Polar. Set POLAR_ORGANIZATION_ID and POLAR_BENEFIT_ID for Polar validation, or configure PRO_KEY as a Worker secret for a manually issued license. Never commit keys.
 
 Downloads expire after 24 hours. Treat package URLs, owner keys and supplier links as secrets. Supplier invitations store a snapshot in SQLite. Load submitted answers before creating invitations for a changed snapshot. Replacing a workspace snapshot invalidates earlier invitations. Keep the browser session open or retain the owner key securely. Badges are opt-in self-submitted preflight results. They do not verify entity ownership.
 
@@ -40,8 +40,10 @@ Run npx wrangler deploy to deploy. A v-prefixed Git tag starts the OIDC publicat
 ### Polar Pro fulfillment
 
 1. In the live Polar organization, confirm the ClearDORA Pro product grants the license key benefit identified by `POLAR_BENEFIT_ID`. Confirm `POLAR_ORGANIZATION_ID` matches that organization.
-2. In [Settings → Webhooks](https://polar.sh/docs/integrate/webhooks/endpoints), add an endpoint at `https://cleardora.pistacks.com/api/webhooks/polar`. Select **Raw** and subscribe to `benefit_grant.created`, `benefit_grant.updated`, `benefit_grant.cycled` and `benefit_grant.revoked`. Save the endpoint.
-3. Run `npx wrangler secret put POLAR_WEBHOOK_SECRET` in this repository. Paste the endpoint signing secret unchanged into the hidden prompt. Until configured, POSTs within the size limit return 401.
-4. Redeliver a matching benefit event from Polar and confirm HTTP 200 in the delivery log. Check the issued license with the existing license validation flow. A 200 for an unrelated benefit only acknowledges delivery.
+2. In [Settings → Webhooks](https://polar.sh/docs/integrate/webhooks/endpoints), add an endpoint at `https://cleardora.pistacks.com/api/webhooks/polar`. Select **Raw** and subscribe to `benefit_grant.created`, `benefit_grant.updated`, `benefit_grant.cycled`, `benefit_grant.revoked`, `order.paid` and `order.refunded`. Save the endpoint.
+3. Arrange to replay existing active grants immediately when enabling enforcement. Run `npx wrangler secret put POLAR_WEBHOOK_SECRET` in this repository. Paste the endpoint signing secret unchanged into the hidden prompt. Until configured, POSTs within the size limit return 401.
+4. Redeliver the latest matching benefit event for each existing license and the latest applicable paid or refunded order from Polar and confirm HTTP 200 in the delivery log. Check the issued license with the existing license validation flow. A 200 for an unrelated benefit only acknowledges delivery.
 
-Polar issues the license and remains authoritative for Pro access. The Worker verifies the signature over the original bytes within five minutes and records the latest grant status and event timestamp in a Durable Object keyed by a hash of the grant ID. Replays and older events cannot overwrite newer state. No license, customer details or raw webhook body are retained in the ledger.
+Polar validates the Bearer key, organization, benefit, status and expiry on each licensed request. Before webhook setup, unlinked licenses use online validation. Once the webhook secret is set, a matching active signed grant is also required. The optional manual PRO_KEY remains independent. Only hashed identifiers and event state are stored. The grant ID and license key ID differ, so webhook deliveries must include properties.license_key_id to establish the link.
+
+POLAR_PRODUCT_ID scopes payment telemetry and refunds to ClearDORA Pro. A full refund of the latest order blocks that subscription until a newer paid order and an active grant are present. Partial refunds do not revoke access. Order processing deduplicates payment events by order ID. Telemetry delivery is best effort. Mark live smoke tests with X-PiStack-Internal set to 1.

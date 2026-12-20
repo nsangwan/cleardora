@@ -128,7 +128,7 @@ async function reportSentryEvent(
     timestamp: nowIso,
     platform: "javascript",
     environment: "production",
-    server_name: "dora.pistacks.com",
+    server_name: "cleardora.pistacks.com",
     transaction: event.route,
     sdk: { name: "cleardora.workers.envelope", version: "1.0.0" },
     ...(request
@@ -206,8 +206,19 @@ export function runStage(request: Request) {
   return request.headers.get("x-sample") === "1" ? "sample_run" : "real_run";
 }
 
+export function synthetic(request: Request) {
+  const url = new URL(request.url);
+  return (
+    request.headers.has("x-vitest") ||
+    request.headers.has("x-ops-capture") ||
+    request.headers.get("x-pistack-internal") === "1" ||
+    request.headers.get("x-synthetic") === "1" ||
+    url.searchParams.get("internal") === "1"
+  );
+}
+
 export function shouldSkipOpsFetch(request?: Request): boolean {
-  if (request?.headers.get("x-vitest")) {
+  if (request && synthetic(request)) {
     return true;
   }
   const metaEnv = (
@@ -226,7 +237,12 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
   ) {
     return true;
   }
-  if (!request || new URL(request.url).hostname !== "dora.pistacks.com")
+  if (
+    !request ||
+    !["cleardora.pistacks.com", "dora.pistacks.com"].includes(
+      new URL(request.url).hostname,
+    )
+  )
     return true;
   return false;
 }

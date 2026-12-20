@@ -46,7 +46,12 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
     );
   }
   // One object per Polar grant. Duplicate and older deliveries cannot undo revocation.
-  recordGrant(at: string | number, granted: boolean) {
+  recordGrant(
+    at: string | number,
+    granted: boolean,
+    license?: string,
+    billing?: string,
+  ) {
     // Legacy records and in-flight RPCs use numeric milliseconds. JSON stores
     // nanoseconds as a decimal string to avoid losing precision.
     const nanos = (value: string | number) =>
@@ -55,6 +60,12 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
     const prior = this.get<{ at: string | number; granted: boolean }>("grant");
     if (prior) {
       const previous = nanos(prior.at);
+      // Backfill a replay of a matching legacy event without changing its status.
+      if (previous === incoming && prior.granted === granted) {
+        if (license && !this.get("license")) this.put("license", license);
+        if (billing && !this.get("billing")) this.put("billing", billing);
+        return;
+      }
       if (
         previous > incoming ||
         (previous === incoming && (!prior.granted || granted))
@@ -62,6 +73,41 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
         return;
     }
     this.put("grant", { at: incoming.toString(), granted });
+    if (license) this.put("license", license);
+    if (billing) this.put("billing", billing);
+  }
+  linkLicense(grant: string, at: string) {
+    const prior = this.get<{ at: string; grant: string }>("link");
+    if (!prior || BigInt(at) > BigInt(prior.at))
+      this.put("link", { grant, at });
+  }
+  linkedGrant() {
+    return this.get<{ grant: string }>("link")?.grant ?? null;
+  }
+  entitlement(license: string) {
+    return {
+      granted:
+        !!this.get<{ granted: boolean }>("grant")?.granted &&
+        this.get<string>("license") === license,
+      billing: this.get<string>("billing") ?? null,
+    };
+  }
+  // A late refund of an earlier renewal must not cancel a newer paid period.
+  recordOrder(order: string, created: string, refunded: boolean) {
+    const last = this.get<{ created: string; refunded: boolean }>("latest");
+    if (
+      last &&
+      (BigInt(created) < BigInt(last.created) ||
+        (created === last.created && last.refunded))
+    )
+      return false;
+    this.put("latest", { created, refunded });
+    if (refunded || this.get("paid:" + order)) return false;
+    this.put("paid:" + order, true);
+    return true;
+  }
+  refunded() {
+    return this.get<{ refunded: boolean }>("latest")?.refunded ?? false;
   }
   reserve(kind: "ai" | "compile" | "mcp", pro: boolean) {
     const k = kind + new Date().toISOString().slice(0, 7),

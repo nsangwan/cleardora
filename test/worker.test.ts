@@ -360,7 +360,7 @@ it("indexnow", async () => {
   expect(await (await call("/" + k + ".txt")).text()).toBe(k);
 });
 it("no ops or sentry", async () => {
-  const request = new Request("https://dora.pistacks.com/", {
+  const request = new Request("https://cleardora.pistacks.com/", {
     headers: { "x-ops-capture": "1" },
   });
   expect(shouldSkipOpsFetch(request)).toBe(true);
@@ -444,7 +444,7 @@ it("publishes every page in both discovery documents", async () => {
   for (const path of ["/sitemap.xml", "/llms.txt"]) {
     const body = await (await call(path)).text();
     for (const route of Object.keys(routes))
-      expect(body).toContain("https://dora.pistacks.com" + route);
+      expect(body).toContain("https://cleardora.pistacks.com" + route);
   }
 });
 
@@ -477,7 +477,7 @@ it("accepts FSMA as an alternative Belgian supervisor only", () => {
 });
 
 it("distinguishes live checks, examples and automatic LEI previews without network calls", async () => {
-  const origin = "https://dora.pistacks.com";
+  const origin = "https://cleardora.pistacks.com";
   for (const path of [
     "/api/validate",
     "/api/validate-zip",
@@ -506,7 +506,7 @@ it("distinguishes live checks, examples and automatic LEI previews without netwo
   expect(fetch).not.toHaveBeenCalled();
 });
 
-const primary = "https://dora.pistacks.com";
+const primary = "https://cleardora.pistacks.com";
 const legacy = "https://dora.preps.in";
 
 it("publishes matching registry and MCP discovery metadata", async () => {
@@ -592,7 +592,7 @@ for (const origin of [primary, legacy]) {
 
 it("serves GET, HEAD, and OPTIONS /.well-known/mcp/server-card.json with CORS and Polar pricing", async () => {
   const headRes = await exports.default.fetch(
-    "https://dora.pistacks.com/.well-known/mcp/server-card.json",
+    "https://cleardora.pistacks.com/.well-known/mcp/server-card.json",
     { method: "HEAD" },
   );
   expect(headRes.status).toBe(200);
@@ -601,14 +601,14 @@ it("serves GET, HEAD, and OPTIONS /.well-known/mcp/server-card.json with CORS an
   expect(await headRes.text()).toBe("");
 
   const optRes = await exports.default.fetch(
-    "https://dora.pistacks.com/.well-known/mcp/server-card.json",
+    "https://cleardora.pistacks.com/.well-known/mcp/server-card.json",
     { method: "OPTIONS" },
   );
   expect(optRes.status).toBe(204);
   expect(optRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
 
   const getRes = await exports.default.fetch(
-    "https://dora.pistacks.com/.well-known/mcp/server-card.json",
+    "https://cleardora.pistacks.com/.well-known/mcp/server-card.json",
   );
   expect(getRes.status).toBe(200);
   expect(getRes.headers.get("Content-Type")).toContain("application/json");
@@ -618,33 +618,33 @@ it("serves GET, HEAD, and OPTIONS /.well-known/mcp/server-card.json with CORS an
     name: registry.name,
     title: registry.title,
     version: registry.version,
-    websiteUrl: "https://dora.pistacks.com",
+    websiteUrl: "https://cleardora.pistacks.com",
   });
-  expect(card.mcpEndpoint).toBe("https://dora.pistacks.com/mcp");
+  expect(card.mcpEndpoint).toBe("https://cleardora.pistacks.com/mcp");
   expect(card.transport).toEqual({
     type: "streamable-http",
-    endpoint: "https://dora.pistacks.com/mcp",
+    endpoint: "https://cleardora.pistacks.com/mcp",
   });
   expect(card.discovery).toMatchObject({
-    mcpManifest: "https://dora.pistacks.com/.well-known/mcp.json",
-    serverCard: "https://dora.pistacks.com/.well-known/mcp/server-card.json",
-    llmsTxt: "https://dora.pistacks.com/llms.txt",
+    mcpManifest: "https://cleardora.pistacks.com/.well-known/mcp.json",
+    serverCard: "https://cleardora.pistacks.com/.well-known/mcp/server-card.json",
+    llmsTxt: "https://cleardora.pistacks.com/llms.txt",
   });
   expect(card.pricing).toMatchObject({
     proPlan: "ClearDORA Pro ($149/mo)",
-    pricingUrl: "https://dora.pistacks.com/pricing",
+    pricingUrl: "https://cleardora.pistacks.com/pricing",
     checkoutUrl: env.POLAR_CHECKOUT_URL,
-    wiseInvoiceUrl: "https://dora.pistacks.com/pricing#wise-invoice-panel",
+    wiseInvoiceUrl: "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
   });
   expect(card.tools.map((t: any) => t.name)).toEqual(tools.map((t) => t.name));
 });
 
 it("surfaces MCP, server-card, Polar checkout, and Wise B2B upgrade URLs in /llms.txt", async () => {
   const body = await (await call("/llms.txt")).text();
-  expect(body).toContain("https://dora.pistacks.com/mcp");
+  expect(body).toContain("https://cleardora.pistacks.com/mcp");
   expect(body).toContain(
-    "https://dora.pistacks.com/.well-known/mcp/server-card.json",
+    "https://cleardora.pistacks.com/.well-known/mcp/server-card.json",
   );
   expect(body).toContain(env.POLAR_CHECKOUT_URL);
-  expect(body).toContain("https://dora.pistacks.com/pricing#wise-invoice-panel");
+  expect(body).toContain("https://cleardora.pistacks.com/pricing#wise-invoice-panel");
 });

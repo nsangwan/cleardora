@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { createExecutionContext } from "cloudflare:test";
+import { sample } from "../src/samples";
+import * as ops from "../src/opsTelemetry";
+import worker from "../src/index";
+import { vi, afterEach, describe, expect, it } from "vitest";
 import { env, exports } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { createHmac, randomBytes } from "node:crypto";
@@ -154,4 +158,279 @@ describe("Polar webhook", () => {
     await send(true);
     expect(await read()).toMatchObject([{ granted: false }]);
   });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function request(
+  path: string,
+  body?: unknown,
+  bearer = "",
+  bindingsOverride: Env & { POLAR_WEBHOOK_SECRET?: string } = env,
+) {
+  return worker.fetch(
+    new Request(new URL(path, url), {
+      method: body === undefined ? "GET" : "POST",
+      headers: bearer ? { Authorization: "Bearer " + bearer } : {},
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    }),
+    bindingsOverride,
+    createExecutionContext(),
+  );
+}
+
+function customer() {
+  const id = crypto.randomUUID(),
+    license = crypto.randomUUID(),
+    subscription_id = crypto.randomUUID();
+  const validate = vi.fn(async () =>
+    Response.json({
+      organization_id: env.POLAR_ORGANIZATION_ID,
+      benefit_id: env.POLAR_BENEFIT_ID,
+      id: license,
+      status: "granted",
+    }),
+  );
+  vi.stubGlobal("fetch", validate);
+  async function deliver(
+    type: string,
+    data: object,
+    timestamp = "2026-01-01T00:00:00Z",
+  ) {
+    const response = await polarWebhook(
+      signed(JSON.stringify({ type, data, timestamp })),
+      { ...env, POLAR_WEBHOOK_SECRET: bindings.POLAR_WEBHOOK_SECRET },
+    );
+    expect(response.status).toBe(200);
+  }
+  const grant = (active: boolean) =>
+    deliver(
+      active ? "benefit_grant.created" : "benefit_grant.revoked",
+      {
+        id,
+        subscription_id,
+        benefit_id: env.POLAR_BENEFIT_ID,
+        is_granted: active,
+        is_revoked: !active,
+        properties: active ? { license_key_id: license } : {},
+      },
+      active ? "2026-01-01T00:00:00Z" : "2026-01-02T00:00:00Z",
+    );
+  const order = (
+    status: string,
+    month = "01",
+    product: string = env.POLAR_PRODUCT_ID,
+  ) =>
+    deliver(status === "paid" ? "order.paid" : "order.refunded", {
+      id: id + month,
+      created_at: `2026-${month}-01T00:00:00Z`,
+      status,
+      subscription_id,
+      product_id: product,
+      paid: true,
+      total_amount: 14900,
+    });
+  return { validate, grant, order };
+}
+const lookup = async () =>
+  (
+    await request(
+      "/api/v1/entitlement",
+      { email: "ignored@example.org" },
+      "key",
+    )
+  ).json();
+
+it("uses only scoped, live Bearer validation and bounds the lookup", async () => {
+  const { validate } = customer();
+  expect(
+    (await request("/api/v1/entitlement", { grant_id: "anything" })).status,
+  ).toBe(401);
+  expect(
+    (await request("/api/v1/entitlement", "x".repeat(1025), "key")).status,
+  ).toBe(413);
+  expect(validate).not.toHaveBeenCalled();
+  for (const fields of [
+    { organization_id: "wrong" },
+    { benefit_id: "wrong" },
+    { status: "revoked" },
+    { expires_at: "2024-01-01" },
+  ]) {
+    validate.mockResolvedValueOnce(
+      Response.json({
+        id: "id",
+        organization_id: env.POLAR_ORGANIZATION_ID,
+        benefit_id: env.POLAR_BENEFIT_ID,
+        status: "granted",
+        ...fields,
+      }),
+    );
+    expect(await lookup()).toEqual({ pro: false });
+  }
+  expect(await lookup()).toEqual({ pro: true });
+});
+
+it("enforces signed revocation across both license checks, REST and MCP exports despite stale validation", async () => {
+  const { grant } = customer();
+  await grant(true);
+  for (const pro of [true, false]) {
+    if (!pro) {
+      await grant(false);
+      await grant(true);
+    }
+    expect(await lookup()).toEqual({ pro });
+    expect(await (await request("/api/license", {}, "key")).json()).toEqual({
+      pro,
+    });
+    const register = sample(1);
+    expect((await request("/api/compile", register, "key")).status).toBe(
+      pro ? 200 : 402,
+    );
+    const rpc = await (
+      await request(
+        "/mcp",
+        {
+          id: 1,
+          jsonrpc: "2.0",
+          method: "tools/call",
+          params: { name: "compile_dora_xbrl_csv", arguments: { register } },
+        },
+        "key",
+      )
+    ).json<any>();
+    expect(rpc.result.isError).toBe(!pro);
+    expect(!!rpc.result.structuredContent.downloadUrl).toBe(pro);
+  }
+});
+
+it("counts a matching payment once and orders full refunds against renewals", async () => {
+  const { grant, order } = customer();
+  const spy = vi.spyOn(ops, "emitOps");
+  await order("paid", "01", "unrelated");
+  await Promise.all([order("paid"), order("paid")]);
+  expect(spy.mock.calls.map((c) => c[2])).toEqual([
+    {
+      app: "cleardora",
+      stage: "checkout_paid",
+      kind: "funnel",
+      route: "/api/webhooks/polar",
+    },
+  ]);
+  await grant(true);
+  await order("partially_refunded");
+  expect(await lookup()).toEqual({ pro: true });
+  await order("refunded");
+  await order("paid");
+  expect(await lookup()).toEqual({ pro: false });
+  await order("paid", "02");
+  await order("refunded");
+  expect(await lookup()).toEqual({ pro: true });
+  expect(spy).toHaveBeenCalledTimes(2);
+});
+
+it("redirects first-party checkout once per GET, never follows input or counts failures", async () => {
+  const spy = vi.spyOn(ops, "emitOps");
+  for (const path of [
+    "/checkout/pro",
+    "/api/checkout/pro?url=https://example.org",
+  ]) {
+    const r = await request(path);
+    expect(r.status).toBe(307);
+    expect(r.headers.get("Location")).toBe(env.POLAR_CHECKOUT_URL);
+    expect(r.headers.get("Cache-Control")).toContain("no-store");
+  }
+  expect(
+    (
+      await request("/checkout/pro", undefined, "", {
+        ...env,
+        POLAR_CHECKOUT_URL: "https://example.org",
+      } as unknown as Env)
+    ).status,
+  ).toBe(503);
+  expect(spy.mock.calls.map((c) => c[2])).toEqual(
+    Array(2).fill(expect.objectContaining({ stage: "upgrade_click" })),
+  );
+});
+
+it("counts only normalized calls and includes upgrade metadata inside JSON-RPC results", async () => {
+  const spy = vi.spyOn(ops, "emitOps");
+  const rpc = async (method: string, params = {}) =>
+    (
+      await request("/mcp", { jsonrpc: "2.0", id: 3, method, params })
+    ).json<any>();
+  expect((await (await request("/mcp", "{")).json<any>()).error.code).toBe(
+    -32700,
+  );
+  for (const params of [
+    {},
+    { name: "validate_dora_roi", arguments: { register: {} } },
+    { name: "validate_lei_checksum", arguments: { lei: " " } },
+  ])
+    expect((await rpc("tools/call", params)).error.code).toBe(-32602);
+  const init = await rpc("initialize"),
+    list = await rpc("tools/list");
+  expect(spy).not.toHaveBeenCalled();
+  for (const result of [
+    init,
+    list,
+    await rpc("tools/call", {
+      name: "validate_lei_checksum",
+      arguments: { lei: "5493001KJTIIGC8Y1R12" },
+    }),
+  ]) {
+    expect(Object.keys(result).sort()).toEqual(["id", "jsonrpc", "result"]);
+    expect(result.result._meta.upgrade).toMatchObject({
+      monthlyUsd: 149,
+      polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
+      wiseIntakeUrl: "https://cleardora.pistacks.com/api/v1/lead",
+      limits: {
+        free: { monthlyMcpCalls: 100 },
+        pro: { monthlyMcpCalls: 10000 },
+      },
+    });
+  }
+  expect(spy.mock.calls.map((c) => c[2])).toEqual([
+    expect.objectContaining({ stage: "mcp_call" }),
+  ]);
+  for (const header of [
+    "x-vitest",
+    "x-pistack-internal",
+    "x-synthetic",
+    "x-ops-capture",
+  ])
+    expect(
+      ops.synthetic(new Request(url, { headers: { [header]: "1" } })),
+    ).toBe(true);
+});
+
+it("requires the matching signed grant when webhook enforcement is enabled", async () => {
+  const { grant } = customer();
+  const check = async () =>
+    (
+      await request("/api/v1/entitlement", {}, "key", {
+        ...env,
+        POLAR_WEBHOOK_SECRET: bindings.POLAR_WEBHOOK_SECRET,
+      })
+    ).json();
+  expect(await check()).toEqual({ pro: false });
+  await grant(true);
+  expect(await check()).toEqual({ pro: true });
+  await grant(false);
+  expect(await check()).toEqual({ pro: false });
+});
+
+it("does not send discovery or malformed bearer requests to Polar", async () => {
+  const { validate } = customer();
+  for (const method of ["initialize", "tools/list", "tools/call"]) {
+    const r = await request(
+      "/mcp",
+      { jsonrpc: "2.0", id: 1, method, params: {} },
+      "key",
+    );
+    expect(r.status).toBe(200);
+  }
+  expect(validate).not.toHaveBeenCalled();
 });

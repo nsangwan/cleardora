@@ -16,7 +16,7 @@
   navigator.sendBeacon = (url, body) => {
     if (
       url === "https://ops.pistacks.com/v1/beacon" &&
-      location.hostname !== "dora.pistacks.com"
+      location.hostname !== "cleardora.pistacks.com"
     )
       return true;
     if (url !== "https://ops.pistacks.com/v1/beacon")

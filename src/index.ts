@@ -1,4 +1,4 @@
-import { polarWebhook } from "./polar";
+import { grantAllows, polarWebhook, readBody } from "./polar";
 export { DoraWorkspaceDO } from "./workspace";
 import registry from "../server.json";
 import { Buffer } from "node:buffer";
@@ -56,13 +56,15 @@ const send = (body: string, type = "text/plain") =>
   });
 const html = (body: string) => send(body, "text/html");
 async function licensed(env: Bindings, key: string) {
-  if (!key) return false;
+  if (!key || key.length > 512) return false;
   if (env.PRO_KEY && hash(key) === hash(env.PRO_KEY)) return true;
   if (!env.POLAR_BENEFIT_ID || !env.POLAR_ORGANIZATION_ID) return false;
   const response = await fetch(
     "https://api.polar.sh/v1/customer-portal/license-keys/validate",
     {
       method: "POST",
+      signal: AbortSignal.timeout(5000),
+      redirect: "error",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         key,
@@ -71,12 +73,16 @@ async function licensed(env: Bindings, key: string) {
       }),
     },
   );
+  if (response.status === 429 || response.status >= 500)
+    throw new Error("Polar unavailable");
   if (!response.ok) return false;
   const p = await response.json<Row>();
   return (
+    p.organization_id === env.POLAR_ORGANIZATION_ID &&
     p.benefit_id === env.POLAR_BENEFIT_ID &&
     p.status === "granted" &&
-    (!p.expires_at || Date.parse(p.expires_at) > Date.now())
+    (!p.expires_at || Date.parse(p.expires_at) > Date.now()) &&
+    (await grantAllows(env, p.id))
   );
 }
 async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
@@ -85,7 +91,27 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     post = req.method === "POST",
     get = req.method === "GET" || req.method === "HEAD",
     live = url.origin === base;
-  if (path === "/api/webhooks/polar") return polarWebhook(req, env);
+  if (path === "/api/webhooks/polar") return polarWebhook(req, env, ctx);
+  if (/^\/(?:api\/)?checkout(?:\/|$)/.test(path)) {
+    if (!get) return fail("GET required", 405);
+    const location = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+    if (!location) return fail("Checkout unavailable", 503);
+    if (
+      req.method === "GET" &&
+      !/prefetch/i.test(
+        req.headers.get("sec-purpose") || req.headers.get("purpose") || "",
+      )
+    )
+      emitOps(ctx, req, {
+        app,
+        kind: "funnel",
+        stage: "upgrade_click",
+        route: "/checkout/pro",
+      });
+    return new Response(null, { status: 307, headers: { Location: location } });
+  }
+  if (path === "/api/v1/entitlement" && !post)
+    return fail("POST required", 405);
   if (path === "/health" && get) return json({ ok: true });
   if (req.method === "OPTIONS" && path === "/.well-known/mcp/server-card.json")
     return new Response(null, { status: 204, headers: corsHeaders });
@@ -144,9 +170,11 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           ...tools.map((t) => `- \`${t.name}\`: ${t.description}`),
           "",
           "## Pricing & Upgrade",
+          `- POST ${base}/api/v1/entitlement with Authorization: Bearer <Polar license key> to check your own Pro access.`,
           `- [ClearDORA Pricing](${base}/pricing): ClearDORA Pro ($149/mo) for unlimited 15-template xBRL-CSV ZIP exports, multi-entity consolidation, and supplier portals`,
           ...(polarCheckoutUrl
             ? [
+                `- [Start Pro checkout](${base}/checkout/pro)`,
                 `- [ClearDORA Pro Polar Checkout](${polarCheckoutUrl}): Direct Polar subscription checkout ($149/mo)`,
               ]
             : []),
@@ -189,7 +217,12 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
             "Free 30-rule DORA RoI validation, LEI checksum checks, template schema lookup, and single-entity exports (up to 10 contracts, 2/month).",
           proPlan: "ClearDORA Pro ($149/mo)",
           pricingUrl: base + "/pricing",
-          ...(polarCheckoutUrl ? { checkoutUrl: polarCheckoutUrl } : {}),
+          ...(polarCheckoutUrl
+            ? {
+                checkoutUrl: polarCheckoutUrl,
+                checkoutRoute: base + "/checkout/pro",
+              }
+            : {}),
           wiseInvoiceUrl: base + "/pricing#wise-invoice-panel",
         },
         tools,
@@ -268,7 +301,12 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         ? json({ available: true })
         : html(page("/supplier", "", false));
     if (post && path.startsWith("/api/")) {
-      const outcome = await ws.submit(supplier[2], await req.json<Supplier>());
+      const submission = await readBody(req, 8 * 1024 * 1024);
+      if (submission instanceof Response) return submission;
+      const outcome = await ws.submit(
+        supplier[2],
+        JSON.parse(decode(submission)) as Supplier,
+      );
       return json(outcome, "error" in outcome ? outcome.status : 200);
     }
   }
@@ -287,10 +325,10 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       env as unknown as Record<string, unknown>,
       ctx,
     );
-  if (Number(req.headers.get("content-length")) > 8 * 1024 * 1024)
-    return fail("Maximum 8 MiB", 413);
-  const bytes = new Uint8Array(await req.arrayBuffer());
-  if (bytes.length > 8 * 1024 * 1024) return fail("Maximum 8 MiB", 413);
+  const lookup = path === "/api/v1/entitlement";
+  const checking = lookup || path === "/api/license";
+  const bytes = await readBody(req, checking ? 1024 : 8 * 1024 * 1024);
+  if (bytes instanceof Response) return bytes;
   const route =
     path === "/mcp"
       ? path
@@ -317,8 +355,30 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       });
   }
   const license =
-    req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
-  const pro = path !== "/api/lei" && (await licensed(env, license));
+    /^Bearer ([^\s,]+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ??
+    "";
+  if (lookup && !license) return fail("Bearer license required", 401);
+  const needsLicense = [
+    "/api/compile",
+    "/api/extract",
+    "/api/validate",
+    "/api/validate-zip",
+  ].includes(path);
+  let pro = false;
+  if (license && checking && env.INTENT_LIMIT) {
+    const { success } = await env.INTENT_LIMIT.limit({
+      key: "license:" + (req.headers.get("cf-connecting-ip") || "local"),
+    });
+    if (!success) return fail("Too many license checks", 429);
+  }
+  if (license && (checking || needsLicense)) {
+    try {
+      pro = await licensed(env, license);
+    } catch {
+      return fail("License verification unavailable", 503);
+    }
+  }
+  if (checking) return json({ pro });
   function report<T extends ReturnType<typeof verify>>(result: T) {
     track(result);
     return pro
@@ -389,11 +449,11 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return json(check);
   }
 
-  if (path === "/api/license") return json({ pro });
-  const meter = db(
-    "usage:" +
-      hash(pro ? license : req.headers.get("cf-connecting-ip") || "local"),
-  );
+  const meter = () =>
+    db(
+      "usage:" +
+        hash(pro ? license : req.headers.get("cf-connecting-ip") || "local"),
+    );
   async function run(raw: any, exportZip: boolean) {
     const register = normalize(raw),
       result = report(verify(register));
@@ -408,7 +468,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         error: "Pro is required above one entity or ten contracts.",
         status: 402,
       };
-    if (!(await meter.reserve("compile", pro)))
+    if (!(await meter().reserve("compile", pro)))
       return {
         ...result,
         error: "Monthly export allowance reached.",
@@ -424,13 +484,14 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return { ...result, ...file, downloadUrl: "/api/package/" + id + ".zip" };
   }
   if (path === "/mcp") {
-    if (body?.method === "tools/call")
-      emitOps(ctx, req, { app, kind: "funnel", stage: "mcp_call", route });
     return mcp(
       body,
-      pro,
+      async () => (pro = await licensed(env, license)),
       env.POLAR_CHECKOUT_URL,
-      () => meter.reserve("mcp", pro),
+      () => {
+        emitOps(ctx, req, { app, kind: "funnel", stage: "mcp_call", route });
+        return meter().reserve("mcp", pro);
+      },
       run,
     );
   }
@@ -477,7 +538,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     }
     let register = extract(text);
     if (!register && body.ai === true) {
-      if (!(await meter.reserve("ai", pro)))
+      if (!(await meter().reserve("ai", pro)))
         return fail("Monthly AI allowance reached.", 429);
       const output = (await env.AI.run(
         "@cf/meta/llama-3.3-70b-instruct-fp8-fast",

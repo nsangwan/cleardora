@@ -1,8 +1,8 @@
 import { ids } from "./templates";
 
-export const PRICING_URL = "https://dora.pistacks.com/pricing";
+export const PRICING_URL = "https://cleardora.pistacks.com/pricing";
 export const WISE_INVOICE_URL =
-  "https://dora.pistacks.com/pricing#wise-invoice-panel";
+  "https://cleardora.pistacks.com/pricing#wise-invoice-panel";
 export const BILLING_CURRENCIES = ["EUR", "GBP", "USD", "CAD"] as const;
 export type BillingCurrency = (typeof BILLING_CURRENCIES)[number];
 
