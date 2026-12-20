@@ -6,14 +6,17 @@ import { computeValidLei, validateLei } from "../src/lei";
 import { ids } from "../src/templates";
 
 async function rpc(method: string, params: unknown = {}) {
-  const res = await exports.default.fetch("https://cleardora.pistacks.com/mcp", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-PiStack-Internal": "1",
+  const res = await exports.default.fetch(
+    "https://cleardora.pistacks.com/mcp",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-PiStack-Internal": "1",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  });
+  );
   return res.json<any>();
 }
 
@@ -299,6 +302,46 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
     );
   });
 
+  it("rejects partial reporting and contract inputs before license checks or metering", async () => {
+    const { tables, parameters } = sample(0);
+    const root = { "b_01.01": tables["b_01.01"] };
+    const access = vi.fn(async () => false);
+    const quota = vi.fn(async () => true);
+    const run = vi.fn(async () => ({}));
+    for (const name of ["validate_dora_roi", "compile_dora_xbrl_csv"]) {
+      for (const [args, rules] of [
+        [{ contracts: tables["b_02.01"] }, ["DORA-03"]],
+        [{ parameters, tables: root }, ["DORA-15"]],
+        [
+          { tables: root, contracts: { contractRef: "A" } },
+          ["DORA-03", "DORA-15"],
+        ],
+      ]) {
+        const response = await mcp(
+          {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name, arguments: args },
+          },
+          access,
+          env.POLAR_CHECKOUT_URL,
+          quota,
+          run,
+        );
+        const { error } = await response.json<any>();
+        expect(error.code).toBe(-32602);
+        expect(error.data.repairHint.failingRules).toEqual(rules);
+        expect(error.data._meta.upgrade.polarCheckoutUrl).toBe(
+          env.POLAR_CHECKOUT_URL,
+        );
+      }
+    }
+    expect(access).not.toHaveBeenCalled();
+    expect(quota).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("rejects probes and conflicting sources before quota or verifier for both register tools", async () => {
     const { tables, parameters } = sample(0);
     const other = computeValidLei("222222222222222222");
@@ -543,9 +586,8 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
     const res3 = await callValidate({
       contracts: singleContract,
     });
-    expect(res3.result).toBeTruthy();
-    const errors3 = res3.result.structuredContent.errors.map((e: any) => e.id);
-    expect(errors3).not.toContain("DORA-15");
+    expect(res3.error.code).toBe(-32602);
+    expect(res3.error.data.repairHint.failingRules).toEqual(["DORA-03"]);
   });
 
   it("unwraps nested wrapper combinations (input/register/roi/data/payload) and stringified JSON tables/arrays", async () => {
@@ -643,14 +685,16 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
     expect(sc.repairHint.upgrade).toMatchObject({
       plan: "ClearDORA Pro ($149/mo)",
       polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
-      wiseInvoiceUrl: "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
+      wiseInvoiceUrl:
+        "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
       pricingUrl: "https://cleardora.pistacks.com/pricing",
     });
 
     // proUpgrade also carries both Polar and Wise B2B URLs
     expect(sc.proUpgrade).toMatchObject({
       url: env.POLAR_CHECKOUT_URL,
-      wiseInvoiceUrl: "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
+      wiseInvoiceUrl:
+        "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
     });
 
     // Calling validate_dora_roi with repairHint.minimalValidExample must pass DORA-03, DORA-07, DORA-09..12, and DORA-15
@@ -680,7 +724,8 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
     ).toHaveLength(1);
     expect(res.error.data.repairHint.upgrade).toMatchObject({
       polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
-      wiseInvoiceUrl: "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
+      wiseInvoiceUrl:
+        "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
     });
   });
 

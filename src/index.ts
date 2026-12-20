@@ -64,7 +64,7 @@ async function licensed(env: Bindings, key: string) {
     {
       method: "POST",
       signal: AbortSignal.timeout(5000),
-      redirect: "error",
+      redirect: "manual",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         key,
@@ -73,6 +73,7 @@ async function licensed(env: Bindings, key: string) {
       }),
     },
   );
+  if (response.status >= 300 && response.status < 400) return false;
   if (response.status === 429 || response.status >= 500)
     throw new Error("Polar unavailable");
   if (!response.ok) return false;

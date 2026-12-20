@@ -182,6 +182,23 @@ function request(
   );
 }
 
+it("rejects Polar redirects without forwarding the license or accepting a grant", async () => {
+  const validate = vi.fn(async () =>
+    Response.redirect("https://example.org/", 307),
+  );
+  vi.stubGlobal("fetch", validate);
+  for (const path of ["/api/license", "/api/v1/entitlement"]) {
+    const response = await request(path, {}, "dummy");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ pro: false });
+    expect(validate).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ redirect: "manual" }),
+    );
+  }
+  expect(validate).toHaveBeenCalledTimes(2);
+});
+
 function customer() {
   const id = crypto.randomUUID(),
     license = crypto.randomUUID(),

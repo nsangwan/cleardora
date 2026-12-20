@@ -47,48 +47,59 @@ const tableDescriptions: Record<string, string> = {
   "b_99.01":
     "Definitions of entity-internal codes and terms used across the register (code, description, definition3..definition19). Supply [] if none. Primary key: code.",
 };
+const MINIMAL_VALID_REGISTER_EXAMPLE = {
+  register: {
+    parameters: {
+      entityID: "rs:990000DORATEST000133.IND",
+      refPeriod: "2026-12-31",
+      baseCurrency: "iso4217:EUR",
+      decimalsMonetary: "0",
+      decimalsInteger: "0",
+    },
+    tables: {
+      "b_01.01": [
+        {
+          entityLei: "990000DORATEST000133",
+          name: "Example Financial Entity",
+          country: "eba_GA:DE",
+          entityType: "eba_CT:x12",
+          nca: "BaFin",
+          refPeriod: "2026-12-31",
+        },
+      ],
+      "b_01.02": [
+        {
+          entityLei: "990000DORATEST000133",
+          name: "Example Financial Entity",
+          country: "eba_GA:DE",
+          entityType: "eba_CT:x12",
+          hierarchy: "eba_RP:x210",
+          parentLei: "",
+          lastUpdate: "2026-12-31",
+          inclusionDate: "2025-01-17",
+          deletionDate: "",
+          currency: "eba_CU:EUR",
+          totalAssets: "50000000",
+        },
+      ],
+      "b_02.01": [
+        {
+          contractRef: "ICT-2026-001",
+          arrangementType: "eba_CO:x1",
+          overarchingRef: "",
+          currency: "eba_CU:EUR",
+          annualExpense: "120000",
+        },
+      ],
+    },
+  },
+};
+
 const register = {
   type: "object",
   description:
     "Complete DORA Register of Information JSON object with EBA 4.0 reporting parameters and 15 template tables (GET https://cleardora.pistacks.com/api/sample returns a complete 30/30 valid example). parameters.entityID must match b_01.01[0].entityLei (rs:<20-char LEI>.IND for a single entity in b_01.02, or .CON when b_01.02 has >1 entity) and parameters.refPeriod must match b_01.01[0].refPeriod (YYYY-MM-DD).",
-  examples: [
-    {
-      parameters: {
-        entityID: "rs:990000DORATEST000133.IND",
-        refPeriod: "2026-12-31",
-        baseCurrency: "iso4217:EUR",
-        decimalsMonetary: "0",
-        decimalsInteger: "0",
-      },
-      tables: {
-        "b_01.01": [
-          {
-            entityLei: "990000DORATEST000133",
-            name: "Example Financial Entity",
-            country: "eba_GA:DE",
-            entityType: "eba_CT:x12",
-            nca: "BaFin",
-            refPeriod: "2026-12-31",
-          },
-        ],
-        "b_01.02": [
-          {
-            entityLei: "990000DORATEST000133",
-            name: "Example Financial Entity",
-            country: "eba_GA:DE",
-            entityType: "eba_CT:x12",
-            hierarchy: "eba_RP:x210",
-            parentLei: "",
-            lastUpdate: "2026-12-31",
-            inclusionDate: "2025-01-17",
-            deletionDate: "",
-            currency: "eba_CU:EUR",
-            totalAssets: "50000000",
-          },
-        ],
-      },
-    },
-  ],
+  examples: [MINIMAL_VALID_REGISTER_EXAMPLE.register],
   properties: {
     parameters: {
       type: "object",
@@ -231,54 +242,6 @@ export const tools = toolConfigs.map(
 );
 const SAMPLE_URL = "https://cleardora.pistacks.com/api/sample";
 
-const MINIMAL_VALID_REGISTER_EXAMPLE = {
-  register: {
-    parameters: {
-      entityID: "rs:990000DORATEST000133.IND",
-      refPeriod: "2026-12-31",
-      baseCurrency: "iso4217:EUR",
-      decimalsMonetary: "0",
-      decimalsInteger: "0",
-    },
-    tables: {
-      "b_01.01": [
-        {
-          entityLei: "990000DORATEST000133",
-          name: "Example Financial Entity",
-          country: "eba_GA:DE",
-          entityType: "eba_CT:x12",
-          nca: "BaFin",
-          refPeriod: "2026-12-31",
-        },
-      ],
-      "b_01.02": [
-        {
-          entityLei: "990000DORATEST000133",
-          name: "Example Financial Entity",
-          country: "eba_GA:DE",
-          entityType: "eba_CT:x12",
-          hierarchy: "eba_RP:x210",
-          parentLei: "",
-          lastUpdate: "2026-12-31",
-          inclusionDate: "2025-01-17",
-          deletionDate: "",
-          currency: "eba_CU:EUR",
-          totalAssets: "50000000",
-        },
-      ],
-      "b_02.01": [
-        {
-          contractRef: "ICT-2026-001",
-          arrangementType: "eba_CO:x1",
-          overarchingRef: "",
-          currency: "eba_CU:EUR",
-          annualExpense: "120000",
-        },
-      ],
-    },
-  },
-};
-
 function buildRepairHint(
   checkout: string,
   pro: boolean,
@@ -347,37 +310,38 @@ export async function mcp(
 ) {
   let pro = access === true;
   const { id, method, params } = body ?? {};
-  const reply = (result: any) => {
-    if (method !== "ping") {
-      const polarCheckoutUrl = validatePolarCheckoutUrl(checkout);
-      result._meta = {
-        upgrade: {
-          plan: "ClearDORA Pro",
-          monthlyUsd: 149,
-          pricingUrl: PRICING_URL,
-          polarCheckoutUrl,
-          checkoutUrl: polarCheckoutUrl
-            ? new URL("/checkout/pro", PRICING_URL).href
-            : null,
-          wiseInvoiceUrl: WISE_INVOICE_URL,
-          wiseIntakeUrl: new URL("/api/v1/lead", PRICING_URL).href,
-          limits: {
-            free: {
-              monthlyMcpCalls: 100,
-              monthlyExports: 2,
-              monthlyAi: 2,
-              entities: 1,
-              contracts: 10,
-            },
-            pro: {
-              monthlyMcpCalls: 10000,
-              monthlyExports: "unlimited",
-              monthlyAi: 100,
-            },
+  const metadata = () => {
+    const polarCheckoutUrl = validatePolarCheckoutUrl(checkout);
+    return {
+      upgrade: {
+        plan: "ClearDORA Pro",
+        monthlyUsd: 149,
+        pricingUrl: PRICING_URL,
+        polarCheckoutUrl,
+        checkoutUrl: polarCheckoutUrl
+          ? new URL("/checkout/pro", PRICING_URL).href
+          : null,
+        wiseInvoiceUrl: WISE_INVOICE_URL,
+        wiseIntakeUrl: new URL("/api/v1/lead", PRICING_URL).href,
+        limits: {
+          free: {
+            monthlyMcpCalls: 100,
+            monthlyExports: 2,
+            monthlyAi: 2,
+            entities: 1,
+            contracts: 10,
+          },
+          pro: {
+            monthlyMcpCalls: 10000,
+            monthlyExports: "unlimited",
+            monthlyAi: 100,
           },
         },
-      };
-    }
+      },
+    };
+  };
+  const reply = (result: any) => {
+    if (method !== "ping") result._meta = metadata();
     return Response.json({ jsonrpc: "2.0", id, result });
   };
   const err = (code: number, message: string, data?: Record<string, unknown>) =>
@@ -415,11 +379,12 @@ export async function mcp(
   if (
     i < 0 ||
     !args ||
-    (i < 2 && !registerArg) ||
+    (i < 2 && (!registerArg || registerArg.missingRules.length > 0)) ||
     (i === 2 && !leiArg) ||
     (i === 3 && !templateArg)
   )
     return err(-32602, "Invalid tool or arguments", {
+      _meta: metadata(),
       hint:
         i < 0
           ? "Unknown tool name. Call tools/list to inspect available tools."
@@ -429,7 +394,16 @@ export async function mcp(
               ? 'Pass { lei: "5493001KJTIIGC8Y1R12" } with a 20-character ISO 17442 LEI string.'
               : 'Pass { template: "b_01.01" } using one of the 15 EBA DORA 4.0 template IDs.',
       sampleUrl: SAMPLE_URL,
-      ...(i >= 0 ? { repairHint: buildRepairHint(checkout, pro, i) } : {}),
+      ...(i >= 0
+        ? {
+            repairHint: buildRepairHint(
+              checkout,
+              pro,
+              i,
+              registerArg?.missingRules,
+            ),
+          }
+        : {}),
       ...(pro ? {} : { proUpgrade: proUpgrade(checkout, 1) }),
     });
   if (typeof access === "function") {
@@ -447,7 +421,7 @@ export async function mcp(
         ? schemas[templateArg!]
         : i === 2
           ? validateLei(leiArg!)
-          : await run(registerArg, i === 1);
+          : await run(registerArg!.register, i === 1);
   } catch {
     data = {
       error: "Invalid register. Supply parameters and template arrays.",

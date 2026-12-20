@@ -361,9 +361,7 @@ export function normalizeMcpLeiArg(
   return raw.trim();
 }
 
-export function normalizeMcpRegisterArgs(
-  args: Record<string, unknown>,
-): Record<string, unknown> | null {
+export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {
   // Preserve table selection precedence, but check parameters in every wrapper.
   const envelopes: Record<string, unknown>[] = [];
   function visit(
@@ -548,14 +546,47 @@ export function normalizeMcpRegisterArgs(
     params.decimalsMonetary ?? (hasAnyTableData ? "0" : "");
   const decimalsInteger = params.decimalsInteger ?? "0";
 
+  // Service lines referencing contracts are substantive register data. Keep
+  // cross-table inconsistencies in the verifier's full report.
+  const services = tables["b_02.02"];
+  const hasServices =
+    Array.isArray(services) &&
+    services.some(
+      (row) => isPlainObject(row) && String(row.contractRef ?? "").trim(),
+    );
+  const missingRules = [];
+  if (
+    !rootRow?.entityLei ||
+    !entityID ||
+    !refPeriod ||
+    (!baseCurrency && !b0102.some((row) => isPlainObject(row) && row.currency))
+  )
+    missingRules.push({ id: "DORA-03" });
+  const contracts = tables["b_02.01"];
+  if (
+    !(hasServices && tablesByCanonical.has("b_02.01")) &&
+    (!Array.isArray(contracts) ||
+      !contracts.some(
+        (row) =>
+          isPlainObject(row) &&
+          ["contractRef", "arrangementType", "currency", "annualExpense"].every(
+            (field) => String(row[field] ?? "").trim(),
+          ),
+      ))
+  )
+    missingRules.push({ id: "DORA-15" });
+
   return {
-    parameters: {
-      entityID,
-      refPeriod,
-      baseCurrency,
-      decimalsMonetary,
-      decimalsInteger,
+    missingRules,
+    register: {
+      parameters: {
+        entityID,
+        refPeriod,
+        baseCurrency,
+        decimalsMonetary,
+        decimalsInteger,
+      },
+      tables,
     },
-    tables,
   };
 }
