@@ -299,13 +299,37 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
     );
   });
 
-  it("rejects probes before quota or verifier for both register tools", async () => {
+  it("rejects probes and conflicting sources before quota or verifier for both register tools", async () => {
+    const { tables, parameters } = sample(0);
+    const other = computeValidLei("222222222222222222");
     const quota = vi.fn(async () => true);
     const run = vi.fn(async () => ({}));
     for (const name of ["validate_dora_roi", "compile_dora_xbrl_csv"]) {
       for (const args of [
         {},
         { register: {} },
+        {
+          tables,
+          reportingParams: parameters,
+          reportingParameters: { entityID: other },
+        },
+        {
+          tables,
+          reportingParams: parameters,
+          reportingParameters: JSON.stringify({ refPeriod: "2025-12-31" }),
+        },
+        { currency: "USD", payload: { register: { parameters, tables } } },
+        {
+          register: { tables, parameters },
+          payload: { reportingEntityLEI: other },
+        },
+        {
+          params: parameters,
+          arguments: {
+            reporting_params: { referenceDate: "2025-12-31" },
+            register: { tables },
+          },
+        },
         { register: { tables: {} } },
         { parameters: sample(0).parameters },
         {
@@ -338,6 +362,26 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
     }
     expect(quota).not.toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it("accepts equivalent reporting aliases within and across sources", async () => {
+    for (const index of [0, 1]) {
+      const { tables, parameters } = sample(index);
+      const aliases = {
+        reportingEntityLEI: tables["b_01.01"][0].entityLei.toLowerCase(),
+        currency: "eba_CU:eur",
+        referenceDate: parameters.refPeriod + "T00:00:00.000Z",
+      };
+      const response = await callValidate({
+        reportingParams: parameters,
+        register: {
+          tables,
+          reportingParameters: { ...parameters, ...aliases },
+        },
+        base_currency: "eur",
+      });
+      expect(response.result.structuredContent.valid).toBe(true);
+    }
   });
 
   it("rejects contradictory parameter and row aliases", async () => {

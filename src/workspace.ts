@@ -46,14 +46,22 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
     );
   }
   // One object per Polar grant. Duplicate and older deliveries cannot undo revocation.
-  recordGrant(at: number, granted: boolean) {
-    const prior = this.get<{ at: number; granted: boolean }>("grant");
-    if (
-      prior &&
-      (prior.at > at || (prior.at === at && (!prior.granted || granted)))
-    )
-      return;
-    this.put("grant", { at, granted });
+  recordGrant(at: string | number, granted: boolean) {
+    // Legacy records and in-flight RPCs use numeric milliseconds. JSON stores
+    // nanoseconds as a decimal string to avoid losing precision.
+    const nanos = (value: string | number) =>
+      typeof value === "number" ? BigInt(value) * 1_000_000n : BigInt(value);
+    const incoming = nanos(at);
+    const prior = this.get<{ at: string | number; granted: boolean }>("grant");
+    if (prior) {
+      const previous = nanos(prior.at);
+      if (
+        previous > incoming ||
+        (previous === incoming && (!prior.granted || granted))
+      )
+        return;
+    }
+    this.put("grant", { at: incoming.toString(), granted });
   }
   reserve(kind: "ai" | "compile" | "mcp", pro: boolean) {
     const k = kind + new Date().toISOString().slice(0, 7),

@@ -241,25 +241,26 @@ function normalizeRow(id: string, rawRow: unknown): unknown {
   return out;
 }
 
-function extractRawParams(
+function extractParams(
   sources: Record<string, unknown>[],
+  isConsolidated: boolean,
 ): Record<string, string> | null {
   const result: Record<string, string> = {};
   for (const [canonical, aliases] of Object.entries(PARAM_ALIASES)) {
     for (const src of sources) {
-      let found: unknown;
       for (const alias of aliases) {
         const v = getOwn(src, alias);
-        if (v !== null && typeof v === "object") return null;
-        if (v !== undefined && v !== null && String(v).trim() !== "") {
-          if (found !== undefined && String(found).trim() !== String(v).trim())
-            return null;
-          found = v;
-        }
-      }
-      if (found !== undefined) {
-        result[canonical] = String(found).trim();
-        break;
+        if (v == null) continue;
+        if (typeof v === "object") return null;
+        let value = String(v).trim();
+        if (!value) continue;
+        if (canonical === "entityID")
+          value = normalizeEntityId(value, isConsolidated);
+        if (canonical === "refPeriod") value = normalizeIsoDate(value);
+        if (canonical === "baseCurrency") value = normalizeBaseCurrency(value);
+        if (result[canonical] !== undefined && result[canonical] !== value)
+          return null;
+        result[canonical] = value;
       }
     }
   }
@@ -363,19 +364,32 @@ export function normalizeMcpLeiArg(
 export function normalizeMcpRegisterArgs(
   args: Record<string, unknown>,
 ): Record<string, unknown> | null {
-  // Keep reporting parameters even when an intermediate envelope wraps the tables.
+  // Preserve table selection precedence, but check parameters in every wrapper.
   const envelopes: Record<string, unknown>[] = [];
-  let current = args;
-  while (true) {
-    if (!isPlainObject(current) || exceedsKeyCap(current)) return null;
-    envelopes.unshift(current);
-    const wrapper = WRAPPER_KEYS.find((key) => getOwn(current, key) != null);
-    if (!wrapper || (current !== args && hasTables(current))) break;
-    if (envelopes.length > MAX_UNWRAP_DEPTH) return null;
-    const next = unwrapJson(getOwn(current, wrapper));
-    if (!isPlainObject(next)) return null;
-    current = next;
+  function visit(
+    envelope: unknown,
+    depth: number,
+  ): Record<string, unknown> | null {
+    if (
+      depth > MAX_UNWRAP_DEPTH ||
+      !isPlainObject(envelope) ||
+      exceedsKeyCap(envelope)
+    )
+      return null;
+    envelopes.push(envelope);
+    let selected: Record<string, unknown> | undefined;
+    for (const key of WRAPPER_KEYS) {
+      const raw = getOwn(envelope, key);
+      if (raw == null) continue;
+      const child = unwrapJson(raw);
+      const nested = visit(child, depth + 1);
+      if (!nested) return null;
+      selected ??= nested;
+    }
+    return depth > 0 && hasTables(envelope) ? envelope : (selected ?? envelope);
   }
+  const current = visit(args, 0);
+  if (!current) return null;
 
   // Build normalized tables map (case-insensitive table IDs, DORA aliases, unwrapped JSON, single-object contracts)
   const rawTablesField =
@@ -492,13 +506,13 @@ export function normalizeMcpRegisterArgs(
       paramSources.push(candidate);
     }
   }
-  const rawParams = extractRawParams([...paramSources, ...envelopes]);
-  if (!rawParams) return null;
 
   const b0101 = Array.isArray(tables["b_01.01"]) ? tables["b_01.01"] : [];
   const b0102 = Array.isArray(tables["b_01.02"]) ? tables["b_01.02"] : [];
   const rootRow = isPlainObject(b0101[0]) ? b0101[0] : null;
   const isConsolidated = b0102.length > 1;
+  const params = extractParams([...paramSources, ...envelopes], isConsolidated);
+  if (!params) return null;
 
   const rootLei = rootRow
     ? String(rootRow.entityLei ?? rootRow.c0010 ?? "")
@@ -509,19 +523,12 @@ export function normalizeMcpRegisterArgs(
     ? normalizeIsoDate(String(rootRow.refPeriod ?? rootRow.c0060 ?? ""))
     : "";
 
-  let entityID = rawParams.entityID
-    ? normalizeEntityId(rawParams.entityID, isConsolidated)
-    : "";
+  let entityID = params.entityID ?? "";
   if (!entityID && /^[A-Z0-9]{18}\d\d$/.test(rootLei)) {
     entityID = `rs:${rootLei}.${isConsolidated ? "CON" : "IND"}`;
   }
 
-  let refPeriod = rawParams.refPeriod
-    ? normalizeIsoDate(rawParams.refPeriod)
-    : "";
-  if (!refPeriod && rootRefPeriod) {
-    refPeriod = rootRefPeriod;
-  }
+  const refPeriod = params.refPeriod ?? rootRefPeriod;
 
   // Vice versa: if b_01.01[0] exists and omitted entityLei or refPeriod, derive from parameters
   if (rootRow && b0101.length === 1) {
@@ -534,22 +541,12 @@ export function normalizeMcpRegisterArgs(
     }
   }
 
-  let baseCurrency = rawParams.baseCurrency
-    ? normalizeBaseCurrency(rawParams.baseCurrency)
-    : "";
-  if (!baseCurrency) {
-    baseCurrency = deriveUnambiguousCurrency(b0102);
-  }
+  const baseCurrency = params.baseCurrency ?? deriveUnambiguousCurrency(b0102);
 
   const hasAnyTableData = b0101.length > 0 || b0102.length > 0;
   const decimalsMonetary =
-    rawParams.decimalsMonetary !== undefined
-      ? rawParams.decimalsMonetary
-      : hasAnyTableData
-        ? "0"
-        : "";
-  const decimalsInteger =
-    rawParams.decimalsInteger !== undefined ? rawParams.decimalsInteger : "0";
+    params.decimalsMonetary ?? (hasAnyTableData ? "0" : "");
+  const decimalsInteger = params.decimalsInteger ?? "0";
 
   return {
     parameters: {

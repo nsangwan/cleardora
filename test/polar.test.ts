@@ -68,7 +68,7 @@ describe("Polar webhook", () => {
         .status,
     ).toBe(413);
   });
-  it("authenticates exact UTF-8 bytes and persists only matching grants with replay protection", async () => {
+  function grantFixture() {
     const id = crypto.randomUUID();
     const stub = env.DORA_DO.getByName("polar:" + hash(id));
     const read = () =>
@@ -78,10 +78,14 @@ describe("Polar webhook", () => {
           .toArray()
           .map((row) => JSON.parse(row.v)),
       );
-    const send = async (active: boolean, benefit = "benefit") => {
+    const send = async (
+      active: boolean,
+      benefit = "benefit",
+      timestamp = active ? "2026-01-01T00:00:00Z" : "2026-01-02T00:00:00Z",
+    ) => {
       const event = {
         type: active ? "benefit_grant.created" : "benefit_grant.revoked",
-        timestamp: active ? "2026-01-01T00:00:00Z" : "2026-01-02T00:00:00Z",
+        timestamp,
         data: {
           id,
           benefit_id: benefit,
@@ -99,6 +103,48 @@ describe("Polar webhook", () => {
         ).status,
       ).toBe(200);
     };
+    return { read, send, stub };
+  }
+
+  it("orders new events against legacy millisecond records", async () => {
+    const { read, send, stub } = grantFixture();
+    const at = Date.parse("2026-01-01T00:00:00.001Z");
+    await runInDurableObject(stub, (_, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO state VALUES('grant', ?)",
+        JSON.stringify({ at, granted: false }),
+      );
+    });
+    await send(true, "benefit", "2026-01-01T00:00:00.000999999Z");
+    expect(await read()).toMatchObject([{ granted: false }]);
+    await send(true, "benefit", "2026-01-01T00:00:00.001000001Z");
+    expect(await read()).toMatchObject([{ granted: true }]);
+  });
+
+  it.each([
+    ["000900Z", "000100Z", true],
+    ["000000002Z", "000000001Z", true],
+    ["000100Z", "000100000+00:00", false],
+    ["000100Z", "000100001Z", false],
+  ] as const)(
+    "orders grant %s and revocation %s in either delivery order",
+    async (grant, revoke, expected) => {
+      for (const first of [true, false]) {
+        const { read, send } = grantFixture();
+        for (const active of [first, !first]) {
+          await send(
+            active,
+            "benefit",
+            "2026-01-01T00:00:00." + (active ? grant : revoke),
+          );
+        }
+        expect(await read()).toMatchObject([{ granted: expected }]);
+      }
+    },
+  );
+
+  it("authenticates exact UTF-8 bytes and persists only matching grants with replay protection", async () => {
+    const { read, send } = grantFixture();
     await send(true, "other");
     expect(await read()).toEqual([]);
     await send(true);

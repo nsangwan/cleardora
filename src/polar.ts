@@ -102,6 +102,21 @@ async function verified(headers: Headers, body: Uint8Array, secret?: string) {
   }
 }
 
+function eventNanoseconds(timestamp: unknown): bigint | null {
+  if (typeof timestamp !== "string") return null;
+  const match =
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:?\d{2})$/i.exec(
+      timestamp,
+    );
+  if (!match) return null;
+  // Parse only whole seconds so Date cannot truncate the fractional part.
+  const milliseconds = Date.parse(match[1] + match[3]);
+  if (!Number.isFinite(milliseconds)) return null;
+  return (
+    BigInt(milliseconds) * 1_000_000n + BigInt((match[2] ?? "").padEnd(9, "0"))
+  );
+}
+
 export async function polarWebhook(
   req: Request,
   env: Env & { POLAR_WEBHOOK_SECRET?: string; POLAR_BENEFIT_ID?: string },
@@ -126,9 +141,9 @@ export async function polarWebhook(
   if (!env.POLAR_BENEFIT_ID) return reply(503);
   if (typeof data?.benefit_id !== "string") return reply(400);
   if (data.benefit_id !== env.POLAR_BENEFIT_ID) return reply(200);
-  const at = typeof timestamp === "string" ? Date.parse(timestamp) : NaN;
+  const at = eventNanoseconds(timestamp);
   if (
-    !Number.isFinite(at) ||
+    at === null ||
     typeof data.id !== "string" ||
     !/^[\w-]{1,128}$/.test(data.id) ||
     typeof data.is_granted !== "boolean" ||
@@ -141,7 +156,7 @@ export async function polarWebhook(
     !data.is_revoked;
   try {
     await env.DORA_DO.getByName("polar:" + hash(data.id)).recordGrant(
-      at,
+      at.toString(),
       granted,
     );
     return reply(200);
