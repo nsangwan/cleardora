@@ -1,5 +1,4 @@
 import { hash } from "./compiler";
-import { emitOps, OPS_APP } from "./opsTelemetry";
 
 const validId = (id: unknown): id is string =>
   typeof id === "string" && /^[\w-]{1,128}$/.test(id);
@@ -100,11 +99,14 @@ async function verified(headers: Headers, body: Uint8Array, secret?: string) {
     if (key.startsWith("whsec_")) {
       // Current Standard Webhooks keys are decoded. Legacy Polar endpoints
       // used the entire prefixed string as UTF-8 instead.
-      const decoded = Uint8Array.from(atob(key.slice(6)), (c) =>
-        c.charCodeAt(0),
-      );
-      if (!decoded.length) return false;
-      keys.unshift(decoded);
+      try {
+        const decoded = Uint8Array.from(atob(key.slice(6)), (c) =>
+          c.charCodeAt(0),
+        );
+        if (decoded.length) keys.unshift(decoded);
+      } catch {
+        // A raw signing secret can also begin with this prefix.
+      }
     }
     const candidates = signatures
       .split(/\s+/)
@@ -159,7 +161,6 @@ export async function polarWebhook(
     POLAR_WEBHOOK_SECRET?: string;
     POLAR_BENEFIT_ID?: string;
   },
-  ctx?: ExecutionContext,
 ) {
   if (req.method !== "POST") return reply(405);
   const bytes = await readBody(req);
@@ -193,24 +194,19 @@ export async function polarWebhook(
       return reply(200);
     const billing = billingKey({ ...data, order_id: data.id })!;
     try {
-      const paid = await env.DORA_DO.getByName(billing).recordOrder(
+      await env.DORA_DO.getByName(billing).recordOrder(
         hash(data.id),
         created.toString(),
         refunded,
       );
-      if (paid)
-        emitOps(ctx, req, {
-          app: OPS_APP,
-          kind: "funnel",
-          stage: "checkout_paid",
-          route: "/api/webhooks/polar",
-        });
       return reply(200);
     } catch {
       return reply(503);
     }
   }
   if (!events.has(event.type)) return reply(200);
+  if (data?.product_id != null && data.product_id !== env.POLAR_PRODUCT_ID)
+    return reply(200);
   if (!env.POLAR_BENEFIT_ID) return reply(503);
   if (typeof data?.benefit_id !== "string") return reply(400);
   if (data.benefit_id !== env.POLAR_BENEFIT_ID) return reply(200);

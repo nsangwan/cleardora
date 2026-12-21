@@ -1,3 +1,4 @@
+import { sendPaid } from "./opsTelemetry";
 import { DurableObject } from "cloudflare:workers";
 import { randomBytes, createHmac, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
@@ -93,18 +94,21 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
     };
   }
   // A late refund of an earlier renewal must not cancel a newer paid period.
-  recordOrder(order: string, created: string, refunded: boolean) {
+  async recordOrder(order: string, created: string, refunded: boolean) {
     const last = this.get<{ created: string; refunded: boolean }>("latest");
     if (
       last &&
       (BigInt(created) < BigInt(last.created) ||
         (created === last.created && last.refunded))
     )
-      return false;
+      return;
     this.put("latest", { created, refunded });
-    if (refunded || this.get("paid:" + order)) return false;
-    this.put("paid:" + order, true);
-    return true;
+    const key = "paid:" + order;
+    if (refunded || this.get(key)) return;
+    // No await between checking the order, queueing it and scheduling delivery.
+    // Existing true markers represent already counted orders.
+    this.put(key, "pending");
+    await this.ctx.storage.setAlarm(Date.now() + 1000);
   }
   refunded() {
     return this.get<{ refunded: boolean }>("latest")?.refunded ?? false;
@@ -144,7 +148,26 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
     return { filename, base64 };
   }
   async alarm() {
-    await this.ctx.storage.deleteAll();
+    // Zip expiry and billing use separate object names in this namespace.
+    if (this.get("name")) {
+      // deleteAll drops the table while this instance can still serve downloads.
+      this.sql.exec("DELETE FROM state");
+      return;
+    }
+    const pending = this.sql
+      .exec<{ k: string }>(
+        "SELECT k FROM state WHERE k GLOB 'paid:*' AND v=? LIMIT 10",
+        JSON.stringify("pending"),
+      )
+      .toArray();
+    if (!pending.length) return;
+    // Rearm before network I/O. An extra wake after success is harmless and
+    // avoids cancelling a concurrent renewal's alarm.
+    await this.ctx.storage.setAlarm(Date.now() + 60_000);
+    for (const { k } of pending) {
+      if (!(await sendPaid())) break;
+      this.put(k, true);
+    }
   }
   badge(period?: string) {
     if (period) this.put("period", period);

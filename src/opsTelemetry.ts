@@ -22,8 +22,7 @@ export type OpsEventPayload =
         | "mcp_call"
         | "upgrade_click"
         | "email_capture"
-        | "lead_intent"
-        | "checkout_paid";
+        | "lead_intent";
       route: string;
       context?: string;
     }
@@ -249,6 +248,28 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
   return false;
 }
 
+// Only the billing alarm sends verified purchases. Never forward webhook headers.
+export async function sendPaid(): Promise<boolean> {
+  try {
+    const response = await fetch(OPS_INGEST_URL, {
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(5000),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        app: OPS_APP,
+        kind: "funnel",
+        stage: "checkout_paid",
+        route: "/api/webhooks/polar",
+        isBot: false,
+      }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function reportOps(
   event: OpsEventPayload,
   request?: Request,
@@ -272,16 +293,10 @@ export async function reportOps(
         );
       headers["User-Agent"] = browser ? "Mozilla/5.0" : "ClearDORA-Bot";
     } else if (ua) headers["User-Agent"] = ua;
-    // Only verified paid orders bypass the collector's UA-based bot classifier.
-    const payload =
-      event.kind === "funnel" && event.stage === "checkout_paid"
-        ? { ...event, isBot: false }
-        : event;
-
     const opsTask = fetch(OPS_INGEST_URL, {
       method: "POST",
       headers,
-      body: JSON.stringify(payload),
+      body: JSON.stringify(event),
     }).catch(() => {});
 
     if (feedback) {

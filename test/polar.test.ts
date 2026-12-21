@@ -4,7 +4,7 @@ import * as ops from "../src/opsTelemetry";
 import worker from "../src/index";
 import { vi, afterEach, describe, expect, it } from "vitest";
 import { env, exports } from "cloudflare:workers";
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { createHmac, randomBytes } from "node:crypto";
 import { polarWebhook } from "../src/polar";
 import { hash } from "../src/compiler";
@@ -16,9 +16,9 @@ const bindings = {
   POLAR_WEBHOOK_SECRET: "whsec_" + key.toString("base64"),
   POLAR_BENEFIT_ID: "benefit",
 };
-function signed(body: string, offset = 0, sent = body) {
+function signed(body: string, offset = 0, sent = body, signingKey = key) {
   const ts = Math.floor(Date.now() / 1000) + offset;
-  const mac = createHmac("sha256", key)
+  const mac = createHmac("sha256", signingKey)
     .update("delivery." + ts + "." + body)
     .digest("base64");
   return new Request(url, {
@@ -27,7 +27,8 @@ function signed(body: string, offset = 0, sent = body) {
     headers: {
       "webhook-id": "delivery",
       "webhook-timestamp": String(ts),
-      "webhook-signature": "v1,invalid v1," + mac,
+      "webhook-signature":
+        "v1," + Buffer.alloc(32).toString("base64") + " v1," + mac,
     },
   });
 }
@@ -54,6 +55,27 @@ describe("Polar webhook", () => {
     ])
       expect((await polarWebhook(req, bindings)).status).toBe(401);
   });
+  it.each(["polar_raw_€", "whsec_raw-utf8", bindings.POLAR_WEBHOOK_SECRET])(
+    "accepts raw UTF-8 signatures and acknowledges unrelated events",
+    async (secret) => {
+      for (const event of [
+        { type: "unknown.event" },
+        { type: "order.paid", data: { product_id: "other" } },
+        { type: "benefit_grant.created", data: { product_id: "other" } },
+      ]) {
+        const body = JSON.stringify(event);
+        const req = signed(body, 0, body, Buffer.from(secret));
+        expect(
+          (
+            await polarWebhook(req, {
+              ...bindings,
+              POLAR_WEBHOOK_SECRET: secret,
+            })
+          ).status,
+        ).toBe(200);
+      }
+    },
+  );
   it("bounds streamed bytes before authentication", async () => {
     const bytes = new Uint8Array(256 * 1024 + 1);
     const body = new ReadableStream<Uint8Array>({
@@ -250,7 +272,15 @@ function customer() {
       paid: true,
       total_amount: 14900,
     });
-  return { validate, grant, order };
+  const billing = env.DORA_DO.getByName(
+    "subscription:" + hash(subscription_id),
+  );
+  return {
+    validate,
+    grant,
+    order,
+    alarm: () => runDurableObjectAlarm(billing),
+  };
 }
 const lookup = async () =>
   (
@@ -323,19 +353,44 @@ it("enforces signed revocation across both license checks, REST and MCP exports 
   }
 });
 
+it("still expires ZIP objects without contacting Ops", async () => {
+  const zip = env.DORA_DO.getByName("zip:" + crypto.randomUUID());
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  await runInDurableObject(zip, (_, state) => {
+    state.storage.sql.exec(
+      "INSERT INTO state VALUES(?,?)",
+      "name",
+      JSON.stringify("test.zip"),
+    );
+    return state.storage.setAlarm(Date.now() + 86_400_000);
+  });
+  expect(await runDurableObjectAlarm(zip)).toBe(true);
+  expect(await zip.download()).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it("counts a matching payment once and orders full refunds against renewals", async () => {
-  const { grant, order } = customer();
-  const spy = vi.spyOn(ops, "emitOps");
+  const { grant, order, alarm, validate } = customer();
   await order("paid", "01", "unrelated");
+  expect(await alarm()).toBe(false);
   await Promise.all([order("paid"), order("paid")]);
-  expect(spy.mock.calls.map((c) => c[2])).toEqual([
-    {
-      app: "cleardora",
-      stage: "checkout_paid",
-      kind: "funnel",
-      route: "/api/webhooks/polar",
-    },
-  ]);
+  expect(await alarm()).toBe(true);
+  expect(validate).toHaveBeenCalledTimes(1);
+  expect(validate).toHaveBeenCalledWith(
+    ops.OPS_INGEST_URL,
+    expect.objectContaining({
+      redirect: "manual",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        app: "cleardora",
+        kind: "funnel",
+        stage: "checkout_paid",
+        route: "/api/webhooks/polar",
+        isBot: false,
+      }),
+    }),
+  );
   await grant(true);
   await order("partially_refunded");
   expect(await lookup()).toEqual({ pro: true });
@@ -345,7 +400,29 @@ it("counts a matching payment once and orders full refunds against renewals", as
   await order("paid", "02");
   await order("refunded");
   expect(await lookup()).toEqual({ pro: true });
-  expect(spy).toHaveBeenCalledTimes(2);
+  validate.mockClear();
+  expect(await alarm()).toBe(true);
+  expect(validate).toHaveBeenCalledTimes(1);
+});
+
+it("retries failed paid deliveries without losing entitlement or replaying acknowledged orders", async () => {
+  const { grant, order, alarm, validate } = customer();
+  await grant(true);
+  await order("paid");
+  for (const failure of [503, 307, 0]) {
+    if (failure)
+      validate.mockResolvedValueOnce(new Response(null, { status: failure }));
+    else validate.mockRejectedValueOnce(new Error("timeout"));
+    expect(await alarm()).toBe(true);
+    expect(await lookup()).toEqual({ pro: true });
+  }
+  validate.mockClear();
+  expect(await alarm()).toBe(true);
+  await order("paid");
+  expect(await alarm()).toBe(true);
+  expect(await alarm()).toBe(false);
+  expect(validate).toHaveBeenCalledTimes(1);
+  expect(await lookup()).toEqual({ pro: true });
 });
 
 it("tracks redirects and the Wise fallback once per GET and ignores URL input", async () => {

@@ -98,7 +98,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     post = req.method === "POST",
     get = req.method === "GET" || req.method === "HEAD",
     live = url.origin === base;
-  if (path === "/api/webhooks/polar") return polarWebhook(req, env, ctx);
+  if (path === "/api/webhooks/polar") return polarWebhook(req, env);
   if (/^\/(?:api\/)?checkout(?:\/|$)/.test(path)) {
     if (!get) return fail("GET required", 405);
     const location = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
