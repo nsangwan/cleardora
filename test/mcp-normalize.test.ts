@@ -312,9 +312,16 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
       for (const [args, rules] of [
         [{ contracts: tables["b_02.01"] }, ["DORA-03"]],
         [{ parameters, tables: root }, ["DORA-15"]],
+        [{ tables: root, contracts: { contractRef: "A" } }, ["DORA-03"]],
+        [{ parameters, tables: { ...tables, "b_02.01": [] } }, ["DORA-15"]],
         [
-          { tables: root, contracts: { contractRef: "A" } },
-          ["DORA-03", "DORA-15"],
+          {
+            register: {
+              parameters,
+              tables: { ...tables, "b_02.01": [{ probe: true }] },
+            },
+          },
+          ["DORA-15"],
         ],
       ]) {
         const response = await mcp(
@@ -436,7 +443,7 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
     expect((await callValidate({ register })).error.code).toBe(-32602);
   });
 
-  it("keeps intermediate reporting parameters and flags real mismatches even with missing contracts", async () => {
+  it("keeps intermediate reporting parameters and flags real mismatches with supplied contracts", async () => {
     const { tables, parameters } = sample(0);
     const { entityLei, ...other } = tables["b_01.01"][0];
     tables["b_01.01"] = [{ ...other, entityLEI: entityLei }];
@@ -453,7 +460,7 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
     expect(
       (await callValidate(nested(entityLei))).result.structuredContent.valid,
     ).toBe(true);
-    tables["b_02.01"] = [];
+    tables["b_02.01"] = [{ contractRef: "A" }];
     const { structuredContent: sc } = (await callValidate(nested("INVALID")))
       .result;
     expect(sc.valid).toBe(false);
@@ -550,6 +557,22 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
       expect(resSibling.result.structuredContent.valid).toBe(true);
       expect(resSibling.result.structuredContent.passed).toBe(30);
     }
+  });
+
+  it("finds intermediate contract aliases and rejects competing contract sets", async () => {
+    const register = sample(0);
+    const ict_contracts = register.tables["b_02.01"];
+    register.tables["b_02.01"] = [];
+    const data = { register, ict_contracts };
+    const result = await callValidate({ payload: { data } });
+    expect(result.result.structuredContent.valid).toBe(true);
+    const sibling = await callValidate({ register, data: { ict_contracts } });
+    expect(sibling.error.code).toBe(-32602);
+    const conflict = await callValidate({
+      data,
+      contracts: [{ contractRef: "bad" }],
+    });
+    expect(conflict.error.code).toBe(-32602);
   });
 
   it("normalizes single-object-as-array for contracts and b_02.01 aliases", async () => {
@@ -666,9 +689,19 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
     reg.tables["b_02.01"] = [];
 
     const res = await callValidate({ register: reg });
-    const sc = res.result.structuredContent;
-    expect(sc.valid).toBe(false);
-    expect(sc.errors.some((e: any) => e.id === "DORA-15")).toBe(true);
+    expect(res.error.code).toBe(-32602);
+    const sc = res.error.data;
+    expect(sc._meta.upgrade).toMatchObject({
+      monthlyUsd: 149,
+      pricingUrl: "https://cleardora.pistacks.com/pricing",
+      polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
+      wiseInvoiceUrl:
+        "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
+      limits: {
+        free: { monthlyMcpCalls: 100 },
+        pro: { monthlyMcpCalls: 10000 },
+      },
+    });
 
     // repairHint assertions
     expect(sc.repairHint).toBeTruthy();
@@ -717,6 +750,7 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
 
   it("includes repairHint with minimalValidExample and Polar + Wise URLs on -32602 invalid arguments", async () => {
     const res = await callValidate({});
+    expect(res.error.data.repairHint.summary).toContain("ict_contracts");
     expect(res.error.code).toBe(-32602);
     expect(res.error.data.repairHint).toBeTruthy();
     expect(
@@ -727,6 +761,19 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
       wiseInvoiceUrl:
         "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
     });
+  });
+
+  it("verifies incomplete contract rows even without service references", async () => {
+    const register = sample(0);
+    register.tables["b_02.02"] = [];
+    register.tables["b_02.01"] = [{ contractRef: "A" }];
+    const res = await callValidate({ register });
+    expect(res.result.structuredContent.errors).toContainEqual(
+      expect.objectContaining({
+        id: "DORA-15",
+        message: "Invalid contract, type, parent or annual cost.",
+      }),
+    );
   });
 
   it("still fails DORA-15 when contract fields are genuinely invalid", async () => {

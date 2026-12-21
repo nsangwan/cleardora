@@ -142,14 +142,15 @@ export function unwrapJson(
   return current;
 }
 
-function hasTables(obj: Record<string, unknown>): boolean {
+function hasRegisterTables(obj: Record<string, unknown>): boolean {
   if (
     getOwn(obj, "tables") !== undefined ||
     getOwn(obj, "templates") !== undefined
   )
     return true;
   for (const key of Object.keys(obj)) {
-    if (canonicalTableId(key) !== null) return true;
+    const match = canonicalTableId(key);
+    if (match && match.id !== "b_02.01") return true;
   }
   return false;
 }
@@ -364,6 +365,7 @@ export function normalizeMcpLeiArg(
 export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {
   // Preserve table selection precedence, but check parameters in every wrapper.
   const envelopes: Record<string, unknown>[] = [];
+  const parents = new Map<Record<string, unknown>, Record<string, unknown>>();
   function visit(
     envelope: unknown,
     depth: number,
@@ -381,10 +383,13 @@ export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {
       if (raw == null) continue;
       const child = unwrapJson(raw);
       const nested = visit(child, depth + 1);
-      if (!nested) return null;
+      if (!nested || !isPlainObject(child)) return null;
+      parents.set(child, envelope);
       selected ??= nested;
     }
-    return depth > 0 && hasTables(envelope) ? envelope : (selected ?? envelope);
+    return depth > 0 && hasRegisterTables(envelope)
+      ? envelope
+      : (selected ?? envelope);
   }
   const current = visit(args, 0);
   if (!current) return null;
@@ -407,11 +412,12 @@ export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {
   const collectTables = (
     src: Record<string, unknown>,
     onlyFillEmpty: boolean,
+    contractsOnly = false,
   ): boolean => {
     if (exceedsKeyCap(src)) return false;
     for (const key of Object.keys(src)) {
       const match = canonicalTableId(key);
-      if (!match) continue;
+      if (!match || (contractsOnly && match.id !== "b_02.01")) continue;
       const rawVal = src[key];
       const existing = tablesByCanonical.get(match.id);
       if (!existing) {
@@ -423,6 +429,8 @@ export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {
       }
       const existingEmpty = isEmptyTableValue(existing.value);
       const nextEmpty = isEmptyTableValue(rawVal);
+      // Never hide a supplied contract set behind another alias.
+      if (match.id === "b_02.01" && !existingEmpty && !nextEmpty) return false;
       if (onlyFillEmpty) {
         if (existingEmpty && !nextEmpty) {
           tablesByCanonical.set(match.id, {
@@ -451,6 +459,15 @@ export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {
     return null;
   }
 
+  // Only inherit aliases on the selected path, never from sibling registers.
+  for (
+    let envelope = parents.get(current);
+    envelope && envelope !== args;
+    envelope = parents.get(envelope)
+  ) {
+    if (!collectTables(envelope, true, true)) return null;
+  }
+
   const tables: Record<string, unknown> = {};
   for (const id of ids) {
     const entry = tablesByCanonical.get(id);
@@ -476,24 +493,6 @@ export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {
     }
     tables[id] = normalizedRows;
   }
-
-  // Only recognized, populated cells constitute a register. Check before
-  // deriving any values so probes cannot consume quota or reach telemetry.
-  const hasCells = ids.some((id) => {
-    const rows = tables[id];
-    return (
-      Array.isArray(rows) &&
-      rows.some(
-        (row) =>
-          isPlainObject(row) &&
-          schemas[id].columns.some(({ field }) => {
-            const value = getOwn(row, field);
-            return typeof value === "string" && value.trim() !== "";
-          }),
-      )
-    );
-  });
-  if (!hasCells) return null;
 
   const paramSources: Record<string, unknown>[] = [];
   for (const envelope of envelopes) {
@@ -546,14 +545,6 @@ export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {
     params.decimalsMonetary ?? (hasAnyTableData ? "0" : "");
   const decimalsInteger = params.decimalsInteger ?? "0";
 
-  // Service lines referencing contracts are substantive register data. Keep
-  // cross-table inconsistencies in the verifier's full report.
-  const services = tables["b_02.02"];
-  const hasServices =
-    Array.isArray(services) &&
-    services.some(
-      (row) => isPlainObject(row) && String(row.contractRef ?? "").trim(),
-    );
   const missingRules = [];
   if (
     !rootRow?.entityLei ||
@@ -563,16 +554,18 @@ export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {
   )
     missingRules.push({ id: "DORA-03" });
   const contracts = tables["b_02.01"];
+  // Service references cannot substitute for contracts. Leave incomplete
+  // but populated contract rows to the verifier, including duplicate checks.
   if (
-    !(hasServices && tablesByCanonical.has("b_02.01")) &&
-    (!Array.isArray(contracts) ||
-      !contracts.some(
-        (row) =>
-          isPlainObject(row) &&
-          ["contractRef", "arrangementType", "currency", "annualExpense"].every(
-            (field) => String(row[field] ?? "").trim(),
-          ),
-      ))
+    !Array.isArray(contracts) ||
+    !contracts.some(
+      (row) =>
+        isPlainObject(row) &&
+        schemas["b_02.01"].columns.some(({ field }) => {
+          const value = getOwn(row, field);
+          return typeof value === "string" && value.trim() !== "";
+        }),
+    )
   )
     missingRules.push({ id: "DORA-15" });
 
