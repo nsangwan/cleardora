@@ -492,3 +492,82 @@ if ($("preset")) {
     await check();
   });
 }
+
+async function sendFeedback(path, data) {
+  const headers = { "Content-Type": "application/json" };
+  if (isInternal()) headers["X-PiStack-Internal"] = "1";
+  const response = await fetch("/api/v1/" + path, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(data),
+  });
+  const result = await response.json();
+  if (!response.ok || !result.ok)
+    throw Error(result.error || "Please try again.");
+  return result;
+}
+
+if ($("checklist")) {
+  const form = $("checklist");
+  const button = form.querySelector("button");
+  const status = form.querySelector("output");
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (button.disabled) return;
+    button.disabled = true;
+    status.textContent = "Requesting…";
+    try {
+      const result = await sendFeedback("email-capture", {
+        email: $("checklist-email").value.trim(),
+        consent: true,
+      });
+      form.reset();
+      form.querySelector(".capture-row").hidden = true;
+      form.querySelector("label").hidden = true;
+      status.textContent = result.dryRun
+        ? "Test only. No email sent."
+        : "Request received. Our team will reply by email.";
+    } catch (error) {
+      button.disabled = false;
+      status.textContent = error.message;
+    }
+  };
+}
+
+if (
+  $("checkout-exit") &&
+  new URLSearchParams(location.search).get("checkout") === "canceled"
+) {
+  const panel = $("checkout-exit");
+  const choices = panel.querySelector(".choices");
+  const status = panel.querySelector("output");
+  panel.hidden = false;
+  function clearCancellation() {
+    const url = new URL(location.href);
+    url.searchParams.delete("checkout");
+    history.replaceState(history.state, "", url);
+  }
+  $("skip-exit").onclick = () => {
+    panel.hidden = true;
+    clearCancellation();
+  };
+  choices.onclick = async (event) => {
+    const reason = event.target.dataset.reason;
+    if (!reason || event.target.disabled) return;
+    const buttons = choices.querySelectorAll("button");
+    buttons.forEach((button) => (button.disabled = true));
+    status.textContent = "Sending…";
+    try {
+      const result = await sendFeedback("checkout-exit", { reason });
+      choices.hidden = true;
+      panel.querySelector("h2").hidden = true;
+      status.textContent = result.dryRun
+        ? "Test only. No feedback sent."
+        : "Thanks for the feedback.";
+      clearCancellation();
+    } catch (error) {
+      buttons.forEach((button) => (button.disabled = false));
+      status.textContent = error.message;
+    }
+  };
+}

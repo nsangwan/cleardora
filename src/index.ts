@@ -17,6 +17,7 @@ import {
   handleConfigRequest,
   handleIntentRequest,
   handleLeadRequest,
+  handleFeedback,
 } from "./conversion";
 import { sample, sampleZip } from "./samples";
 import { extract } from "./extract";
@@ -142,6 +143,8 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     req.headers.get("origin") !== url.origin
   )
     return fail("Origin denied", 403);
+  if (path === "/api/v1/email-capture" || path === "/api/v1/checkout-exit")
+    return handleFeedback(req, env, ctx);
   if (get) {
     if (Object.hasOwn(routes, path)) return html(page(path, live));
     if (path === "/" + key + ".txt") return send(key);
@@ -484,8 +487,10 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         error: "Monthly export allowance reached.",
         status: 429,
       };
-    const file = compile(register),
-      id = secret();
+    const file = compile(register);
+    if (path === "/api/compile" && body.store === false)
+      return { ...result, ...file };
+    const id = secret();
     await db("zip:" + id).store(file);
     if (body.publishBadge === true)
       await db("badge:" + register.tables[ids[0]][0].entityLei).badge(

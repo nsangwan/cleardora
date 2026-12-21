@@ -159,7 +159,9 @@ it("offers Polar Pro and Wise B2B invoice in the result panel after verification
     querySelectorAll: () => [],
     createElement: () => node("div"),
     getElementById: (id) =>
-      id === "supplier" || id === "license" || id === "lei" ? null : node(id),
+      ["supplier", "license", "lei", "checklist", "checkout-exit"].includes(id)
+        ? null
+        : node(id),
   });
   vi.stubGlobal("sessionStorage", {});
   const register = {

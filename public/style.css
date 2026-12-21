@@ -500,3 +500,51 @@ footer a {
     grid-template-columns: 1fr;
   }
 }
+
+.proof {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 24px 5%;
+}
+.proof p,
+.security p {
+  color: #465d70;
+  max-width: 76ch;
+}
+.proof p:last-child {
+  margin-bottom: 0;
+}
+.security h2:not(:first-child) {
+  margin-top: 24px;
+}
+.choices,
+.capture-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.capture-row input {
+  flex: 1 1 190px;
+  min-width: 0;
+}
+.capture-row button,
+.choices button {
+  width: auto;
+  margin: 0;
+  flex: 1 0 auto;
+}
+.choices button {
+  background: #ecf5f6;
+  color: #006b63;
+}
+#skip-exit {
+  background: transparent;
+  color: #465d70;
+}
+.exit {
+  margin-top: 20px;
+}
+.proof [hidden],
+.exit [hidden] {
+  display: none;
+}

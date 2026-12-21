@@ -1,4 +1,4 @@
-import { OPS_APP, emitOps } from "./opsTelemetry";
+import { OPS_APP, emitOps, synthetic } from "./opsTelemetry";
 import {
   BILLING_CURRENCIES,
   getPublicConfig,
@@ -142,7 +142,10 @@ export function handleConfigRequest(
   env: { POLAR_CHECKOUT_URL?: string },
 ): Response {
   if (request.method !== "GET" && request.method !== "HEAD") {
-    return conversionJson({ ok: false, error: "Use GET for /api/v1/config." }, 405);
+    return conversionJson(
+      { ok: false, error: "Use GET for /api/v1/config." },
+      405,
+    );
   }
   return conversionJson(getPublicConfig(env), 200);
 }
@@ -341,8 +344,7 @@ export async function handleLeadRequest(
         ? parsed.honeypot.trim()
         : "";
   if (honeypotValue) {
-    const fakeRef =
-      "ref_" + crypto.randomUUID().replace(/-/g, "").slice(0, 24);
+    const fakeRef = "ref_" + crypto.randomUUID().replace(/-/g, "").slice(0, 24);
     return conversionJson(
       {
         ok: true,
@@ -486,8 +488,7 @@ export async function handleLeadRequest(
 
   if (!internal) {
     const emailBinding = Reflect.get(env, "INTAKE_EMAIL") as
-      | SendEmail
-      | undefined;
+      SendEmail | undefined;
     if (emailBinding && typeof emailBinding.send === "function") {
       try {
         await emailBinding.send({
@@ -551,4 +552,99 @@ export async function handleLeadRequest(
     },
     200,
   );
+}
+
+const exitReasons = ["price", "approval", "feature", "testing"];
+
+export async function handleFeedback(
+  request: Request,
+  env: {
+    INTAKE_LIMIT?: RateLimit;
+    INTENT_LIMIT?: RateLimit;
+    INTAKE_EMAIL?: SendEmail;
+  },
+  ctx: Pick<ExecutionContext, "waitUntil">,
+) {
+  const route = new URL(request.url).pathname;
+  const capture = route === "/api/v1/email-capture";
+  const fail = (error: string, status: number) =>
+    conversionJson({ ok: false, error }, status);
+  if (request.method !== "POST") return fail("POST required.", 405);
+  if (
+    !/^application\/json(?:;|$)/i.test(
+      request.headers.get("content-type") ?? "",
+    )
+  )
+    return fail("Send JSON.", 415);
+  if (
+    !(await enforcePerIpRateLimit(
+      request,
+      capture ? env.INTAKE_LIMIT : env.INTENT_LIMIT,
+      route,
+      capture ? 5 : 30,
+      60_000,
+    ))
+  )
+    return fail("Please try again in a minute.", 429);
+
+  let data: unknown;
+  try {
+    const raw = await readBoundedUtf8Body(request, 1024);
+    if (raw === null) return fail("Request too large.", 413);
+    data = JSON.parse(raw);
+  } catch {
+    return fail("Send valid JSON.", 400);
+  }
+  if (!isPlainObject(data)) return fail("Invalid request.", 422);
+  if (capture) {
+    const { email, consent } = data;
+    if (
+      Object.keys(data).length !== 2 ||
+      consent !== true ||
+      typeof email !== "string" ||
+      email.length > 254 ||
+      !/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email)
+    )
+      return fail("Enter a work email and confirm your request.", 422);
+    if (synthetic(request)) return conversionJson({ ok: true, dryRun: true });
+    try {
+      if (!env.INTAKE_EMAIL) throw new Error();
+      await env.INTAKE_EMAIL.send({
+        from: "intake@pistacks.com",
+        to: "nitin.sngwn@gmail.com",
+        replyTo: email,
+        subject: "ClearDORA preflight checklist requested",
+        text: `Please reply to ${email} with the 30-check preflight checklist. One reply only.`,
+      });
+    } catch {
+      return fail(
+        "Request unconfirmed. Try again or email nitin@pistacks.com.",
+        503,
+      );
+    }
+    emitOps(ctx, request, {
+      app: OPS_APP,
+      kind: "funnel",
+      stage: "email_capture",
+      route,
+    });
+  } else {
+    const { reason } = data;
+    if (
+      Object.keys(data).length !== 1 ||
+      typeof reason !== "string" ||
+      !exitReasons.includes(reason)
+    )
+      return fail("Choose one of the four reasons.", 422);
+    if (synthetic(request)) return conversionJson({ ok: true, dryRun: true });
+    emitOps(ctx, request, {
+      app: OPS_APP,
+      kind: "friction",
+      category: "checkout_exit_reason",
+      route,
+      rule: "checkout_exit_reason:" + reason,
+      message: reason,
+    });
+  }
+  return conversionJson({ ok: true }, 202);
 }

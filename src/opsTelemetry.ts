@@ -21,6 +21,7 @@ export type OpsEventPayload =
         | "real_run"
         | "mcp_call"
         | "upgrade_click"
+        | "email_capture"
         | "lead_intent"
         | "checkout_paid";
       route: string;
@@ -30,7 +31,11 @@ export type OpsEventPayload =
       app: string;
       kind: "friction";
       route: string;
-      category: "verifier_fail" | "user_report" | "client_friction";
+      category:
+        | "verifier_fail"
+        | "user_report"
+        | "client_friction"
+        | "checkout_exit_reason";
       rule: string;
       message: string;
       context?: string;
@@ -253,8 +258,20 @@ export async function reportOps(
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
-    const ua = request?.headers.get("user-agent");
-    if (ua) headers["User-Agent"] = ua;
+    const feedback =
+      (event.kind === "friction" &&
+        event.category === "checkout_exit_reason") ||
+      (event.kind === "funnel" && event.stage === "email_capture");
+    const ua = request?.headers.get("user-agent") || "";
+    // Ops treats an absent UA as a bot. Keep only the class for opt-in events.
+    if (feedback) {
+      const browser =
+        /^Mozilla\/5\.0 /i.test(ua) &&
+        !/bot|crawl|spider|slurp|bingpreview|headless|curl|wget|python-urllib|pistackverifier|lighthouse|gtmetrix|facebookexternalhit/i.test(
+          ua,
+        );
+      headers["User-Agent"] = browser ? "Mozilla/5.0" : "ClearDORA-Bot";
+    } else if (ua) headers["User-Agent"] = ua;
     // Only verified paid orders bypass the collector's UA-based bot classifier.
     const payload =
       event.kind === "funnel" && event.stage === "checkout_paid"
@@ -267,6 +284,10 @@ export async function reportOps(
       body: JSON.stringify(payload),
     }).catch(() => {});
 
+    if (feedback) {
+      await opsTask;
+      return;
+    }
     const sentryTask = reportSentryEvent(event, request).catch(() => {});
     await Promise.allSettled([opsTask, sentryTask]);
   } catch {

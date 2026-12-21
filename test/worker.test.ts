@@ -651,3 +651,14 @@ it("surfaces MCP, server-card, Polar checkout, and Wise B2B upgrade URLs in /llm
     "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
   );
 });
+
+it("returns an inline-only ZIP for store: false", async () => {
+  const response = await call("/api/compile",
+    { register: sample(), store: false, publishBadge: true },
+    { "cf-connecting-ip": "192.0.2.53" },
+  );
+  expect(response.status).toBe(200);
+  const result = await response.json<any>();
+  expect(result.base64).toBeTruthy();
+  expect(result).not.toHaveProperty("downloadUrl");
+});

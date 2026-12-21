@@ -3,6 +3,7 @@ import { env, exports } from "cloudflare:workers";
 import * as opsTelemetry from "../src/opsTelemetry";
 import {
   handleConfigRequest,
+  handleFeedback,
   handleIntentRequest,
   handleLeadRequest,
   resetFallbackRateLimitsForTests,
@@ -437,5 +438,97 @@ describe("Conversion UI markers", () => {
       expect(html).toContain('<option value="USD">USD</option>');
       expect(html).toContain('<option value="CAD">CAD</option>');
     }
+  });
+});
+
+describe("opt-in checklist and checkout feedback", () => {
+  const email = "test@example.com";
+  const capture = { email, consent: true };
+  function setup() {
+    const emit = vi.spyOn(opsTelemetry, "emitOps").mockImplementation(() => {});
+    const send = vi.fn().mockResolvedValue(undefined);
+    const submit = (
+      payload: unknown,
+      path = "email-capture",
+      internal = false,
+    ) =>
+      handleFeedback(
+        new Request("https://unit.test/api/v1/" + path, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(internal ? { "X-PiStack-Internal": "1" } : {}),
+          },
+          body: JSON.stringify(payload),
+        }),
+        { INTAKE_EMAIL: { send } as unknown as SendEmail },
+        makeCtx().ctx,
+      );
+    return { send, emit, submit };
+  }
+
+  it("counts only accepted requests and keeps the address out of Ops", async () => {
+    const { send, emit, submit } = setup();
+    send.mockRejectedValueOnce(new Error(email));
+    const failed = await submit(capture);
+    expect(failed.status).toBe(503);
+    expect(await failed.text()).not.toContain(email);
+    expect(emit).not.toHaveBeenCalled();
+    expect((await submit(capture)).status).toBe(202);
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ replyTo: email }),
+    );
+    expect(emit.mock.calls.map((c) => c[2])).toEqual([
+      {
+        app: "cleardora",
+        kind: "funnel",
+        stage: "email_capture",
+        route: "/api/v1/email-capture",
+      },
+    ]);
+  });
+
+  it("blocks extra fields, missing consent, header injection and oversized payloads", async () => {
+    const { send, emit, submit } = setup();
+    for (const data of [
+      { email },
+      { ...capture, consent: false },
+      { ...capture, email: email + "\r\nBcc:x@y.com" },
+      { ...capture, register: {} },
+    ])
+      expect((await submit(data)).status).toBe(422);
+    expect((await submit("x".repeat(1025))).status).toBe(413);
+    expect((await submit(capture)).status).toBe(429);
+    expect(send).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it("suppresses internal messages and events", async () => {
+    const { send, emit, submit } = setup();
+    expect(
+      await (await submit(capture, "email-capture", true)).json(),
+    ).toMatchObject({ dryRun: true });
+    await submit({ reason: "price" }, "checkout-exit", true);
+    expect(send).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it("only records preset friction reasons", async () => {
+    const { emit, submit } = setup();
+    for (const data of [{ reason: email }, { reason: "price", email }])
+      expect((await submit(data, "checkout-exit")).status).toBe(422);
+    const reasons = ["price", "approval", "feature", "testing"];
+    for (const reason of reasons)
+      expect((await submit({ reason }, "checkout-exit")).status).toBe(202);
+    expect(emit.mock.calls.map((c) => c[2])).toEqual(
+      reasons.map((reason) => ({
+        app: "cleardora",
+        kind: "friction",
+        route: "/api/v1/checkout-exit",
+        category: "checkout_exit_reason",
+        rule: "checkout_exit_reason:" + reason,
+        message: reason,
+      })),
+    );
   });
 });
