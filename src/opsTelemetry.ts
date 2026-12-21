@@ -198,10 +198,7 @@ async function reportSentryEvent(
 }
 
 export function runStage(request: Request) {
-  if (
-    new URL(request.url).pathname === "/api/lei" &&
-    request.headers.get("x-preview") === "1"
-  )
+  if (synthetic(request) || request.headers.get("x-preview") === "1")
     return null;
   return request.headers.get("x-sample") === "1" ? "sample_run" : "real_run";
 }
@@ -258,13 +255,16 @@ export async function reportOps(
     };
     const ua = request?.headers.get("user-agent");
     if (ua) headers["User-Agent"] = ua;
-    const ref = null;
-    if (ref) headers["Referer"] = ref;
+    // Only verified paid orders bypass the collector's UA-based bot classifier.
+    const payload =
+      event.kind === "funnel" && event.stage === "checkout_paid"
+        ? { ...event, isBot: false }
+        : event;
 
     const opsTask = fetch(OPS_INGEST_URL, {
       method: "POST",
       headers,
-      body: JSON.stringify(ref ? { ...event, referrer: ref } : event),
+      body: JSON.stringify(payload),
     }).catch(() => {});
 
     const sentryTask = reportSentryEvent(event, request).catch(() => {});

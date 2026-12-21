@@ -348,7 +348,7 @@ it("counts a matching payment once and orders full refunds against renewals", as
   expect(spy).toHaveBeenCalledTimes(2);
 });
 
-it("redirects first-party checkout once per GET, never follows input or counts failures", async () => {
+it("tracks redirects and the Wise fallback once per GET and ignores URL input", async () => {
   const spy = vi.spyOn(ops, "emitOps");
   for (const path of [
     "/checkout/pro",
@@ -366,10 +366,69 @@ it("redirects first-party checkout once per GET, never follows input or counts f
         POLAR_CHECKOUT_URL: "https://example.org",
       } as unknown as Env)
     ).status,
-  ).toBe(503);
+  ).toBe(200);
   expect(spy.mock.calls.map((c) => c[2])).toEqual(
-    Array(2).fill(expect.objectContaining({ stage: "upgrade_click" })),
+    Array(3).fill(expect.objectContaining({ stage: "upgrade_click" })),
   );
+});
+
+it("serves the Wise form or a machine-readable 503 when Polar is missing", async () => {
+  const bindings = { ...env, POLAR_CHECKOUT_URL: "" } as unknown as Env;
+  for (const path of ["/checkout/pro", "/api/checkout/pro"]) {
+    const page = await request(path, undefined, "", bindings);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain(
+      'id="wise-invoice-panel" class="wise-panel" open',
+    );
+    const api = await worker.fetch(
+      new Request(new URL(path, url), {
+        headers: { Accept: "application/json" },
+      }),
+      bindings,
+      createExecutionContext(),
+    );
+    expect(api.status).toBe(503);
+    expect(await api.json()).toMatchObject({
+      wiseInvoiceUrl:
+        "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
+    });
+  }
+});
+
+it("excludes automated previews, internal runs and empty samples", async () => {
+  const spy = vi.spyOn(ops, "emitOps");
+  const post = (path: string, body: unknown, headers: Record<string, string>) =>
+    worker.fetch(
+      new Request(new URL(path, url), {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers,
+      }),
+      env,
+      createExecutionContext(),
+    );
+  for (const header of ["x-preview", "x-synthetic", "x-pistack-internal"]) {
+    await post("/api/validate", sample(0), { "x-sample": "1", [header]: "1" });
+    await post(
+      "/mcp",
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "validate_lei_checksum",
+          arguments: { lei: "5493001KJTIIGC8Y1R12" },
+        },
+      },
+      { [header]: "1" },
+    );
+  }
+  await post("/api/validate", {}, { "x-sample": "1" });
+  expect(spy).not.toHaveBeenCalled();
+  await post("/api/validate", sample(0), { "x-sample": "1" });
+  expect(spy.mock.calls.map((c) => c[2])).toEqual([
+    expect.objectContaining({ stage: "sample_run" }),
+  ]);
 });
 
 it("counts only normalized calls and includes upgrade metadata inside JSON-RPC results", async () => {
@@ -401,7 +460,7 @@ it("counts only normalized calls and includes upgrade metadata inside JSON-RPC r
     expect(Object.keys(result).sort()).toEqual(["id", "jsonrpc", "result"]);
     expect(result.result._meta.upgrade).toMatchObject({
       monthlyUsd: 149,
-      polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
+      polarCheckoutUrl: "https://cleardora.pistacks.com/checkout/pro",
       wiseIntakeUrl: "https://cleardora.pistacks.com/api/v1/lead",
       limits: {
         free: { monthlyMcpCalls: 100 },

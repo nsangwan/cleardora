@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { env, exports } from "cloudflare:workers";
+import { exports } from "cloudflare:workers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -30,7 +30,13 @@ it("sends one /api/v1/intent call per delegated click, suppresses duplicate beac
       new Blob([JSON.stringify({ stage })], { type: "application/json" }),
     );
   }
-  function click(selector, dataset = {}, href = "", overlap = true, extra = {}) {
+  function click(
+    selector,
+    dataset = {},
+    href = "",
+    overlap = true,
+    extra = {},
+  ) {
     const target = {
       closest: (query) =>
         query.split(", ").includes(selector)
@@ -53,6 +59,9 @@ it("sends one /api/v1/intent call per delegated click, suppresses duplicate beac
     { upgradeCta: "post_run_pro", upgradeTier: "pro" },
     "https://buy.polar.sh/test",
   );
+  click("[data-upgrade-cta]", {}, "/checkout/pro", true, {
+    pathname: "/checkout/pro",
+  });
   click("[data-ops-upgrade]", { opsUpgrade: "legacy" });
   click(".upgrade", {}, "", false);
   click('a[href*="/pricing"]', {}, "/pricing");
@@ -126,7 +135,7 @@ it("offers Polar Pro and Wise B2B invoice in the result panel after verification
     await exports.default.fetch("https://cleardora.pistacks.com/")
   ).text();
   expect(html).toContain(
-    'href="' + env.POLAR_CHECKOUT_URL + '" data-upgrade-cta="post_run_pro"',
+    'href="https://cleardora.pistacks.com/checkout/pro" data-upgrade-cta="post_run_pro"',
   );
   expect(html).toContain("Upgrade to Pro · $149/mo");
   expect(html).toContain("multi-entity xBRL-CSV ZIPs for NCA filing");
@@ -141,7 +150,10 @@ it("offers Polar Pro and Wise B2B invoice in the result panel after verification
       replaceChildren() {},
       click() {},
     });
-  vi.stubGlobal("location", new URL("https://cleardora.pistacks.com/?checkout=success"));
+  vi.stubGlobal(
+    "location",
+    new URL("https://cleardora.pistacks.com/?checkout=success"),
+  );
   vi.stubGlobal("document", {
     addEventListener() {},
     querySelectorAll: () => [],
@@ -159,15 +171,15 @@ it("offers Polar Pro and Wise B2B invoice in the result panel after verification
     errors: [],
     warnings: [],
     checks: [],
-    proUpgrade: { url: env.POLAR_CHECKOUT_URL },
+    proUpgrade: { url: "https://cleardora.pistacks.com/checkout/pro" },
   };
   vi.stubGlobal("fetch", async (path) =>
     Response.json(
       path.includes("/api/v1/config")
         ? {
             ok: true,
-            polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
-            checkout: { pro: env.POLAR_CHECKOUT_URL },
+            polarCheckoutUrl: "https://cleardora.pistacks.com/checkout/pro",
+            checkout: { pro: "https://cleardora.pistacks.com/checkout/pro" },
             currencies: ["EUR", "GBP", "USD", "CAD"],
           }
         : path.includes("sample")
@@ -180,7 +192,9 @@ it("offers Polar Pro and Wise B2B invoice in the result panel after verification
   await import("../public/app.js");
   expect(node("checkout-success-banner").hidden).toBe(false);
   await vi.waitFor(() => expect(node("offer").hidden).toBe(false));
-  expect(node("upgrade").href).toBe(env.POLAR_CHECKOUT_URL);
+  expect(node("upgrade").href).toBe(
+    "https://cleardora.pistacks.com/checkout/pro",
+  );
   expect(node("upgrade").dataset.upgradeCta).toBe("post_run_pro");
   node("offer").hidden = true;
   await node("compile").onclick({ preventDefault() {} });

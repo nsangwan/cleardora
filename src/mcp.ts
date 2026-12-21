@@ -3,7 +3,7 @@ import {
   PRICING_URL,
   WISE_INVOICE_URL,
   proUpgrade,
-  validatePolarCheckoutUrl,
+  CHECKOUT_URL,
 } from "./upgrade";
 import { ids, schemas } from "./templates";
 import { validateLei } from "./lei";
@@ -243,7 +243,6 @@ export const tools = toolConfigs.map(
 const SAMPLE_URL = "https://cleardora.pistacks.com/api/sample";
 
 function buildRepairHint(
-  checkout: string,
   pro: boolean,
   toolIndex: number,
   errors?: Array<{ id?: string; message?: string }>,
@@ -291,7 +290,7 @@ function buildRepairHint(
       : {
           upgrade: {
             plan: "ClearDORA Pro ($149/mo)",
-            polarCheckoutUrl: validatePolarCheckoutUrl(checkout) ?? PRICING_URL,
+            polarCheckoutUrl: CHECKOUT_URL,
             wiseInvoiceUrl: WISE_INVOICE_URL,
             pricingUrl: PRICING_URL,
           },
@@ -299,47 +298,43 @@ function buildRepairHint(
   };
 }
 
+export const mcpMetadata = {
+  upgrade: {
+    plan: "ClearDORA Pro",
+    monthlyUsd: 149,
+    pricingUrl: PRICING_URL,
+    polarCheckoutUrl: CHECKOUT_URL,
+    checkoutUrl: CHECKOUT_URL,
+    wiseInvoiceUrl: WISE_INVOICE_URL,
+    wiseIntakeUrl: new URL("/api/v1/lead", PRICING_URL).href,
+    limits: {
+      free: {
+        monthlyMcpCalls: 100,
+        monthlyExports: 2,
+        monthlyAi: 2,
+        entities: 1,
+        contracts: 10,
+      },
+      pro: {
+        monthlyMcpCalls: 10000,
+        monthlyExports: "unlimited",
+        monthlyAi: 100,
+      },
+    },
+  },
+};
+
 export async function mcp(
   body: any,
   access: boolean | (() => Promise<boolean>),
-  checkout: string,
   quota: () => Promise<boolean>,
   run: (input: any, compile: boolean) => Promise<any>,
+  onCall?: () => void,
 ) {
   let pro = access === true;
   const { id, method, params } = body ?? {};
-  const metadata = () => {
-    const polarCheckoutUrl = validatePolarCheckoutUrl(checkout);
-    return {
-      upgrade: {
-        plan: "ClearDORA Pro",
-        monthlyUsd: 149,
-        pricingUrl: PRICING_URL,
-        polarCheckoutUrl,
-        checkoutUrl: polarCheckoutUrl
-          ? new URL("/checkout/pro", PRICING_URL).href
-          : null,
-        wiseInvoiceUrl: WISE_INVOICE_URL,
-        wiseIntakeUrl: new URL("/api/v1/lead", PRICING_URL).href,
-        limits: {
-          free: {
-            monthlyMcpCalls: 100,
-            monthlyExports: 2,
-            monthlyAi: 2,
-            entities: 1,
-            contracts: 10,
-          },
-          pro: {
-            monthlyMcpCalls: 10000,
-            monthlyExports: "unlimited",
-            monthlyAi: 100,
-          },
-        },
-      },
-    };
-  };
   const reply = (result: any) => {
-    if (method !== "ping") result._meta = metadata();
+    if (method !== "ping") result._meta = mcpMetadata;
     return Response.json({ jsonrpc: "2.0", id, result });
   };
   const err = (code: number, message: string, data?: Record<string, unknown>) =>
@@ -382,7 +377,7 @@ export async function mcp(
     (i === 3 && !templateArg)
   )
     return err(-32602, "Invalid tool or arguments", {
-      _meta: metadata(),
+      _meta: mcpMetadata,
       hint:
         i < 0
           ? "Unknown tool name. Call tools/list to inspect available tools."
@@ -394,15 +389,10 @@ export async function mcp(
       sampleUrl: SAMPLE_URL,
       ...(i >= 0
         ? {
-            repairHint: buildRepairHint(
-              checkout,
-              pro,
-              i,
-              registerArg?.missingRules,
-            ),
+            repairHint: buildRepairHint(pro, i, registerArg?.missingRules),
           }
         : {}),
-      ...(pro ? {} : { proUpgrade: proUpgrade(checkout, 1) }),
+      ...(pro ? {} : { proUpgrade: proUpgrade(1) }),
     });
   if (typeof access === "function") {
     try {
@@ -413,13 +403,15 @@ export async function mcp(
   }
   let data;
   try {
-    data = !(await quota())
+    const allowed = await quota();
+    data = !allowed
       ? { error: "Monthly MCP quota reached." }
       : i === 3
         ? schemas[templateArg!]
         : i === 2
           ? validateLei(leiArg!)
           : await run(registerArg!.register, i === 1);
+    if (allowed) onCall?.();
   } catch {
     data = {
       error: "Invalid register. Supply parameters and template arrays.",
@@ -431,7 +423,6 @@ export async function mcp(
     ...(needsRepairHint
       ? {
           repairHint: buildRepairHint(
-            checkout,
             pro,
             i,
             Array.isArray(data.errors) ? data.errors : undefined,
@@ -442,7 +433,6 @@ export async function mcp(
       ? {}
       : {
           proUpgrade: proUpgrade(
-            checkout,
             data.error || data.valid === false ? 1 : 0,
             i === 3 && !data.error ? 1 : 0,
           ),

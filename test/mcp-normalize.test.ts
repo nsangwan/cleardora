@@ -1,6 +1,6 @@
 import { mcp } from "../src/mcp";
 import { describe, expect, it, vi } from "vitest";
-import { env, exports } from "cloudflare:workers";
+import { exports } from "cloudflare:workers";
 import { sample } from "../src/samples";
 import { computeValidLei, validateLei } from "../src/lei";
 import { ids } from "../src/templates";
@@ -157,7 +157,7 @@ describe("MCP argument & DORA-03 normalization", () => {
     });
     expect(tmpl.result.structuredContent.id).toBe("b_01.01");
     expect(tmpl.result.structuredContent.proUpgrade.url).toBe(
-      env.POLAR_CHECKOUT_URL,
+      "https://cleardora.pistacks.com/checkout/pro",
     );
 
     const lei = await rpc("tools/call", {
@@ -192,7 +192,7 @@ describe("MCP argument & DORA-03 normalization", () => {
 
     const res = await callValidate({ register: sample(0) });
     expect(res.result.structuredContent.proUpgrade).toMatchObject({
-      url: env.POLAR_CHECKOUT_URL,
+      url: "https://cleardora.pistacks.com/checkout/pro",
       plan: "ClearDORA Pro ($149/mo)",
     });
   });
@@ -213,7 +213,7 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
     expect(dora03.fix).toContain(otherLei);
     expect(dora03.fix).toContain(reg.tables["b_01.01"][0].entityLei);
     expect(res.result.structuredContent.proUpgrade.url).toBe(
-      env.POLAR_CHECKOUT_URL,
+      "https://cleardora.pistacks.com/checkout/pro",
     );
   });
 
@@ -332,7 +332,6 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
             params: { name, arguments: args },
           },
           access,
-          env.POLAR_CHECKOUT_URL,
           quota,
           run,
         );
@@ -340,7 +339,7 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
         expect(error.code).toBe(-32602);
         expect(error.data.repairHint.failingRules).toEqual(rules);
         expect(error.data._meta.upgrade.polarCheckoutUrl).toBe(
-          env.POLAR_CHECKOUT_URL,
+          "https://cleardora.pistacks.com/checkout/pro",
         );
       }
     }
@@ -398,7 +397,6 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
             params: { name, arguments: args },
           },
           false,
-          env.POLAR_CHECKOUT_URL,
           quota,
           run,
         );
@@ -468,7 +466,9 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
       expect.arrayContaining(["DORA-03", "DORA-15"]),
     );
     expect(sc.repairHint.summary).toContain("b_01.01[0].entityLei");
-    expect(sc.repairHint.upgrade.polarCheckoutUrl).toBe(env.POLAR_CHECKOUT_URL);
+    expect(sc.repairHint.upgrade.polarCheckoutUrl).toBe(
+      "https://cleardora.pistacks.com/checkout/pro",
+    );
     expect(sc.repairHint.upgrade.wiseInvoiceUrl).toBe(
       "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
     );
@@ -496,7 +496,9 @@ describe("MCP normalization security & edge cases", () => {
     expect(emptyRes.error.data.sampleUrl).toBe(
       "https://cleardora.pistacks.com/api/sample",
     );
-    expect(emptyRes.error.data.proUpgrade.url).toBe(env.POLAR_CHECKOUT_URL);
+    expect(emptyRes.error.data.proUpgrade.url).toBe(
+      "https://cleardora.pistacks.com/checkout/pro",
+    );
 
     const badTables = await callValidate({
       register: { parameters: {}, tables: 123 },
@@ -694,7 +696,7 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
     expect(sc._meta.upgrade).toMatchObject({
       monthlyUsd: 149,
       pricingUrl: "https://cleardora.pistacks.com/pricing",
-      polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
+      polarCheckoutUrl: "https://cleardora.pistacks.com/checkout/pro",
       wiseInvoiceUrl:
         "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
       limits: {
@@ -717,7 +719,7 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
     ).toHaveLength(1);
     expect(sc.repairHint.upgrade).toMatchObject({
       plan: "ClearDORA Pro ($149/mo)",
-      polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
+      polarCheckoutUrl: "https://cleardora.pistacks.com/checkout/pro",
       wiseInvoiceUrl:
         "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
       pricingUrl: "https://cleardora.pistacks.com/pricing",
@@ -725,7 +727,7 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
 
     // proUpgrade also carries both Polar and Wise B2B URLs
     expect(sc.proUpgrade).toMatchObject({
-      url: env.POLAR_CHECKOUT_URL,
+      url: "https://cleardora.pistacks.com/checkout/pro",
       wiseInvoiceUrl:
         "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
     });
@@ -757,7 +759,7 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
       res.error.data.repairHint.minimalValidExample.register.tables["b_02.01"],
     ).toHaveLength(1);
     expect(res.error.data.repairHint.upgrade).toMatchObject({
-      polarCheckoutUrl: env.POLAR_CHECKOUT_URL,
+      polarCheckoutUrl: "https://cleardora.pistacks.com/checkout/pro",
       wiseInvoiceUrl:
         "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
     });

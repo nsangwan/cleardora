@@ -1,5 +1,6 @@
 import { ids } from "./templates";
 
+export const CHECKOUT_URL = "https://cleardora.pistacks.com/checkout/pro";
 export const PRICING_URL = "https://cleardora.pistacks.com/pricing";
 export const WISE_INVOICE_URL =
   "https://cleardora.pistacks.com/pricing#wise-invoice-panel";
@@ -29,12 +30,14 @@ export function validatePolarCheckoutUrl(value: unknown): string | null {
 }
 
 export function getPublicConfig(env: { POLAR_CHECKOUT_URL?: string }) {
-  const proCheckoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+  const proCheckoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL)
+    ? CHECKOUT_URL
+    : null;
   return {
     ok: true as const,
     polarCheckoutUrl: proCheckoutUrl,
     checkout: {
-      pro: proCheckoutUrl,
+      pro: CHECKOUT_URL,
     },
     currencies: [...BILLING_CURRENCIES],
     billing: {
@@ -45,14 +48,10 @@ export function getPublicConfig(env: { POLAR_CHECKOUT_URL?: string }) {
   };
 }
 
-export function proUpgrade(
-  url: string,
-  errorCount: number,
-  templateCount = ids.length,
-) {
+export function proUpgrade(errorCount: number, templateCount = ids.length) {
   return {
     plan: "ClearDORA Pro ($149/mo)",
-    url: validatePolarCheckoutUrl(url) ?? PRICING_URL,
+    url: CHECKOUT_URL,
     wiseInvoiceUrl: WISE_INVOICE_URL,
     errorCount,
     templateCount,

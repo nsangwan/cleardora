@@ -6,8 +6,13 @@ import { secret, type Supplier } from "./workspace";
 import { compile, hash } from "./compiler";
 import { verify, validateLei } from "./verifier";
 import { validateZip, decode, encodingIssue } from "./zip";
-import { ids, normalize, type Row } from "./templates";
-import { proUpgrade, validatePolarCheckoutUrl } from "./upgrade";
+import { ids, normalize, type Register, type Row } from "./templates";
+import {
+  CHECKOUT_URL,
+  WISE_INVOICE_URL,
+  proUpgrade,
+  validatePolarCheckoutUrl,
+} from "./upgrade";
 import {
   handleConfigRequest,
   handleIntentRequest,
@@ -15,7 +20,7 @@ import {
 } from "./conversion";
 import { sample, sampleZip } from "./samples";
 import { extract } from "./extract";
-import { mcp, versions, serverInfo, tools } from "./mcp";
+import { mcpMetadata, mcp, versions, serverInfo, tools } from "./mcp";
 import { routes, page, badge, base } from "./pages";
 import {
   runStage,
@@ -96,7 +101,11 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   if (/^\/(?:api\/)?checkout(?:\/|$)/.test(path)) {
     if (!get) return fail("GET required", 405);
     const location = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
-    if (!location) return fail("Checkout unavailable", 503);
+    if (!location && /application\/json/i.test(req.headers.get("accept") ?? ""))
+      return json(
+        { error: "Checkout unavailable", wiseInvoiceUrl: WISE_INVOICE_URL },
+        503,
+      );
     if (
       req.method === "GET" &&
       !/prefetch/i.test(
@@ -109,6 +118,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         stage: "upgrade_click",
         route: "/checkout/pro",
       });
+    if (!location) return html(page("/pricing", live, true));
     return new Response(null, { status: 307, headers: { Location: location } });
   }
   if (path === "/api/v1/entitlement" && !post)
@@ -133,8 +143,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   )
     return fail("Origin denied", 403);
   if (get) {
-    if (Object.hasOwn(routes, path))
-      return html(page(path, env.POLAR_CHECKOUT_URL, live));
+    if (Object.hasOwn(routes, path)) return html(page(path, live));
     if (path === "/" + key + ".txt") return send(key);
     if (path === "/robots.txt")
       return send(
@@ -152,7 +161,6 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         "application/xml",
       );
     if (path === "/llms.txt") {
-      const polarCheckoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
       return send(
         [
           "# ClearDORA",
@@ -173,19 +181,14 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           "## Pricing & Upgrade",
           `- POST ${base}/api/v1/entitlement with Authorization: Bearer <Polar license key> to check your own Pro access.`,
           `- [ClearDORA Pricing](${base}/pricing): ClearDORA Pro ($149/mo) for unlimited 15-template xBRL-CSV ZIP exports, multi-entity consolidation, and supplier portals`,
-          ...(polarCheckoutUrl
-            ? [
-                `- [Start Pro checkout](${base}/checkout/pro)`,
-                `- [ClearDORA Pro Polar Checkout](${polarCheckoutUrl}): Direct Polar subscription checkout ($149/mo)`,
-              ]
-            : []),
+          `- [Start Pro checkout](${CHECKOUT_URL})`,
           `- [Wise B2B Invoice](${base}/pricing#wise-invoice-panel): Request a Wise Business invoice in EUR, GBP, USD, or CAD (SEPA, Faster Payments, ACH, EFT) via POST ${base}/api/v1/lead`,
         ].join("\n"),
       );
     }
     if (path === "/.well-known/mcp/server-card.json") {
-      const polarCheckoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
       const card = {
+        _meta: mcpMetadata,
         serverInfo: {
           name: registry.name,
           title: registry.title,
@@ -218,12 +221,8 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
             "Free 30-rule DORA RoI validation, LEI checksum checks, template schema lookup, and single-entity exports (up to 10 contracts, 2/month).",
           proPlan: "ClearDORA Pro ($149/mo)",
           pricingUrl: base + "/pricing",
-          ...(polarCheckoutUrl
-            ? {
-                checkoutUrl: polarCheckoutUrl,
-                checkoutRoute: base + "/checkout/pro",
-              }
-            : {}),
+          checkoutUrl: CHECKOUT_URL,
+          checkoutRoute: CHECKOUT_URL,
           wiseInvoiceUrl: base + "/pricing#wise-invoice-panel",
         },
         tools,
@@ -241,6 +240,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     }
     if (path === "/.well-known/mcp.json")
       return json({
+        _meta: mcpMetadata,
         serverInfo,
         icons: registry.icons,
         versions,
@@ -300,7 +300,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     if (get)
       return path.startsWith("/api/")
         ? json({ available: true })
-        : html(page("/supplier", "", false));
+        : html(page("/supplier", false));
     if (post && path.startsWith("/api/")) {
       const submission = await readBody(req, 8 * 1024 * 1024);
       if (submission instanceof Response) return submission;
@@ -339,9 +339,15 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         )
           ? path.slice(5)
           : "other");
-  function track(result: { errors: { id: string; message: string }[] }) {
+  function track(
+    result: { errors: { id: string; message: string }[] },
+    register?: Register,
+  ) {
     const stage = runStage(req);
     if (!stage) return;
+    // Empty or undecodable submissions are not sample interactions.
+    if (stage === "sample_run" && !register?.tables[ids[0]]?.[0]?.entityLei)
+      return;
     emitOps(ctx, req, { app, route, kind: "funnel", stage });
     if (stage === "sample_run") return;
     const first = result.errors[0];
@@ -380,13 +386,16 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     }
   }
   if (checking) return json({ pro });
-  function report<T extends ReturnType<typeof verify>>(result: T) {
-    track(result);
+  function report<T extends ReturnType<typeof verify>>(
+    result: T,
+    register: Register,
+  ) {
+    track(result, register);
     return pro
       ? result
       : {
           ...result,
-          proUpgrade: proUpgrade(env.POLAR_CHECKOUT_URL, result.errors.length),
+          proUpgrade: proUpgrade(result.errors.length),
         };
   }
   if (path === "/api/validate-zip") {
@@ -409,7 +418,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       filename = data.filename;
     }
     const result = validateZip(archive, filename);
-    return json(report(result));
+    return json(report(result, result.register));
   }
   let body: any;
   try {
@@ -429,7 +438,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     if (path === "/api/extract") {
       const register = normalize({});
       const result = { register, ...verify(register, [encodingIssue("CSV")]) };
-      return json(report(result));
+      return json(report(result, register));
     }
     return fail("Invalid UTF-8 or JSON");
   }
@@ -457,7 +466,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     );
   async function run(raw: any, exportZip: boolean) {
     const register = normalize(raw),
-      result = report(verify(register));
+      result = report(verify(register), register);
     if (!exportZip || !result.valid) return result;
     if (
       !pro &&
@@ -488,12 +497,12 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return mcp(
       body,
       async () => (pro = await licensed(env, license)),
-      env.POLAR_CHECKOUT_URL,
-      () => {
-        emitOps(ctx, req, { app, kind: "funnel", stage: "mcp_call", route });
-        return meter().reserve("mcp", pro);
-      },
+      () => meter().reserve("mcp", pro),
       run,
+      () => {
+        if (runStage(req))
+          emitOps(ctx, req, { app, kind: "funnel", stage: "mcp_call", route });
+      },
     );
   }
   if (path === "/api/validate" || path === "/api/compile") {
@@ -535,7 +544,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     if (text.startsWith("\uFEFF")) {
       const register = normalize({});
       const result = { register, ...verify(register, [encodingIssue("CSV")]) };
-      return json(report(result));
+      return json(report(result, register));
     }
     let register = extract(text);
     if (!register && body.ai === true) {
@@ -562,7 +571,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       return fail(
         "Use the CSV template or register JSON, or enable AI for plain text.",
       );
-    const result = report(verify(register));
+    const result = report(verify(register), register);
     return json({ ...result, register });
   }
   return fail("Not found", 404);

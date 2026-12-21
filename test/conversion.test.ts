@@ -31,15 +31,19 @@ afterEach(() => {
 });
 
 describe("GET /api/v1/config", () => {
-  it("returns validated live Polar checkout URL and EU-first Wise currencies", async () => {
+  it("returns tracked checkout URL and EU-first Wise currencies", async () => {
     const res = await exports.default.fetch(
       "https://dora.pistacks.com/api/v1/config",
     );
     expect(res.status).toBe(200);
     const data = await res.json<any>();
     expect(data.ok).toBe(true);
-    expect(data.polarCheckoutUrl).toBe(env.POLAR_CHECKOUT_URL);
-    expect(data.checkout.pro).toBe(env.POLAR_CHECKOUT_URL);
+    expect(data.polarCheckoutUrl).toBe(
+      "https://cleardora.pistacks.com/checkout/pro",
+    );
+    expect(data.checkout.pro).toBe(
+      "https://cleardora.pistacks.com/checkout/pro",
+    );
     expect(data.currencies).toEqual(["EUR", "GBP", "USD", "CAD"]);
     expect(data.billing).toEqual({
       monthlyUsd: 149,
@@ -48,7 +52,7 @@ describe("GET /api/v1/config", () => {
     });
   });
 
-  it("returns null checkout URL when POLAR_CHECKOUT_URL is invalid or non-Polar", async () => {
+  it("keeps a fallback route but disables Polar for invalid configuration", async () => {
     for (const bad of [
       "",
       "http://buy.polar.sh/polar_cl_insecure",
@@ -63,7 +67,9 @@ describe("GET /api/v1/config", () => {
       expect(res.status).toBe(200);
       const data = await res.json<any>();
       expect(data.polarCheckoutUrl).toBeNull();
-      expect(data.checkout.pro).toBeNull();
+      expect(data.checkout.pro).toBe(
+        "https://cleardora.pistacks.com/checkout/pro",
+      );
       expect(data.currencies).toEqual(["EUR", "GBP", "USD", "CAD"]);
     }
   });

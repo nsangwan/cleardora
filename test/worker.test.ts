@@ -199,7 +199,7 @@ it("export and download", async () => {
     await call("/api/compile", sample(), { "cf-connecting-ip": "192.0.2.4" })
   ).json<any>();
   expect(result.proUpgrade).toMatchObject({
-    url: env.POLAR_CHECKOUT_URL,
+    url: "https://cleardora.pistacks.com/checkout/pro",
     templateCount: 15,
     errorCount: 0,
   });
@@ -412,7 +412,7 @@ it("isolates LEI and rank issues and reports identical counts via REST and MCP",
     "DORA-22",
   ]);
   expect(result.proUpgrade).toMatchObject({
-    url: env.POLAR_CHECKOUT_URL,
+    url: "https://cleardora.pistacks.com/checkout/pro",
     errorCount: 2,
     templateCount: 15,
   });
@@ -627,13 +627,14 @@ it("serves GET, HEAD, and OPTIONS /.well-known/mcp/server-card.json with CORS an
   });
   expect(card.discovery).toMatchObject({
     mcpManifest: "https://cleardora.pistacks.com/.well-known/mcp.json",
-    serverCard: "https://cleardora.pistacks.com/.well-known/mcp/server-card.json",
+    serverCard:
+      "https://cleardora.pistacks.com/.well-known/mcp/server-card.json",
     llmsTxt: "https://cleardora.pistacks.com/llms.txt",
   });
   expect(card.pricing).toMatchObject({
     proPlan: "ClearDORA Pro ($149/mo)",
     pricingUrl: "https://cleardora.pistacks.com/pricing",
-    checkoutUrl: env.POLAR_CHECKOUT_URL,
+    checkoutUrl: "https://cleardora.pistacks.com/checkout/pro",
     wiseInvoiceUrl: "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
   });
   expect(card.tools.map((t: any) => t.name)).toEqual(tools.map((t) => t.name));
@@ -645,6 +646,8 @@ it("surfaces MCP, server-card, Polar checkout, and Wise B2B upgrade URLs in /llm
   expect(body).toContain(
     "https://cleardora.pistacks.com/.well-known/mcp/server-card.json",
   );
-  expect(body).toContain(env.POLAR_CHECKOUT_URL);
-  expect(body).toContain("https://cleardora.pistacks.com/pricing#wise-invoice-panel");
+  expect(body).toContain("https://cleardora.pistacks.com/checkout/pro");
+  expect(body).toContain(
+    "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
+  );
 });

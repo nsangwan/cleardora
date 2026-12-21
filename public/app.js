@@ -21,6 +21,14 @@ document.addEventListener(
     );
     if (!link) return;
     event.clearDoraUpgradeSent = true;
+    // Checkout GETs record their own event, including when JavaScript is off.
+    if (
+      link.pathname === "/checkout/pro" ||
+      link.pathname === "/api/checkout/pro"
+    ) {
+      if (isInternal()) link.search = "?internal=1";
+      return;
+    }
     if (link.tagName === "SUMMARY" && link.parentElement?.open) return;
     const source = (
       link.dataset?.upgradeCta ||
@@ -85,6 +93,8 @@ function hydrateConversionConfig() {
     .catch(() => {});
 }
 if ($("wise-invoice-form")) {
+  if (location.hash === "#wise-invoice-panel")
+    $("wise-invoice-panel").open = true;
   const leadForm = $("wise-invoice-form");
   const leadStatus = $("lead-status");
   const leadSubmit = $("lead-submit");
@@ -115,13 +125,13 @@ if ($("wise-invoice-form")) {
         if (data.delivered && typeof leadForm.reset === "function")
           leadForm.reset();
         if (leadStatus)
-          leadStatus.textContent = data.nextSteps || "Invoice request received.";
+          leadStatus.textContent =
+            data.nextSteps || "Invoice request received.";
         return;
       }
       if (leadStatus) {
         leadStatus.textContent =
-          data.error ||
-          "Could not submit invoice request. Check your entries.";
+          data.error || "Could not submit invoice request. Check your entries.";
         if (data.mailtoHref) {
           leadStatus.append(" ");
           const a = document.createElement("a");
@@ -140,6 +150,7 @@ if ($("wise-invoice-form")) {
   };
 }
 async function api(path, body, headers = {}) {
+  if (isInternal()) headers["X-PiStack-Internal"] = "1";
   if (sessionStorage.license && !location.pathname.startsWith("/supplier/"))
     headers.Authorization = "Bearer " + sessionStorage.license;
   const response = await fetch(
@@ -346,7 +357,10 @@ if ($("preset")) {
     if ($("upgrade").dataset) $("upgrade").dataset.upgradeCta = cta;
     $("pitch").textContent = context;
   }
-  async function check() {
+  async function check(preview = false) {
+    const sampleHeaders = preview
+      ? { "x-sample": "1", "x-preview": "1" }
+      : { "x-sample": "1" };
     const seq = ++sequence;
     $("compile").disabled = true;
     const r = zip
@@ -354,18 +368,16 @@ if ($("preset")) {
           "validate-zip?filename=" +
             encodeURIComponent(zip.name ?? zip.filename),
           zip,
-          isSample
-            ? { "x-sample": "1" }
-            : { "Content-Type": "application/zip" },
+          isSample ? sampleHeaders : { "Content-Type": "application/zip" },
         )
       : !isSample
         ? await api("extract", { text: $("editor").value, ai: $("ai").checked })
-        : await api("validate", register, { "x-sample": "1" });
+        : await api("validate", register, sampleHeaders);
     if (seq !== sequence) return;
     if (r.register) register = r.register;
     show(r);
   }
-  async function preset(fixed = false) {
+  async function preset(fixed = false, preview = false) {
     const value = $("preset").value,
       seq = ++sequence;
     $("compile").disabled = true;
@@ -385,7 +397,7 @@ if ($("preset")) {
     zip = archive ? data : null;
     if (!archive) register = data;
     $("file").value = "";
-    await check();
+    await check(preview);
     if (seq + 1 !== sequence) return;
     $("repair").hidden = !archive || fixed;
     if ($("lei")) {
@@ -404,7 +416,7 @@ if ($("preset")) {
         document.querySelector(".result").scrollIntoView();
     };
   action("repair", () => preset(true));
-  $("preset").onchange();
+  preset(false, true).catch((e) => notice(e.message));
   $("file").onchange = async (ev) => {
     const file = ev.target.files[0];
     if (!file) return;
