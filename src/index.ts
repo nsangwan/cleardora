@@ -1,3 +1,5 @@
+import { captureRun } from "./realRuns";
+import { priceFeedback } from "./priceFeedback";
 import { grantAllows, polarWebhook, readBody } from "./polar";
 export { DoraWorkspaceDO } from "./workspace";
 import registry from "../server.json";
@@ -95,6 +97,7 @@ async function licensed(env: Bindings, key: string) {
   );
 }
 async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
+  const started = Date.now();
   const url = new URL(req.url),
     path = url.pathname,
     post = req.method === "POST",
@@ -182,6 +185,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     req.headers.get("origin") !== url.origin
   )
     return fail("Origin denied", 403);
+  if (path === "/api/price-feedback") return priceFeedback(req);
   if (path === "/api/v1/email-capture" || path === "/api/v1/checkout-exit")
     return handleFeedback(req, env, ctx);
   if (get) {
@@ -444,6 +448,8 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     register: Register,
   ) {
     track(result, register);
+    if (path === "/api/validate-zip" || path === "/api/extract")
+      captureRun(ctx, req, env, started, register, result);
     return pro
       ? result
       : {
@@ -496,7 +502,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return fail("Invalid UTF-8 or JSON");
   }
   if (path === "/api/lei") {
-    const check = validateLei(String(body.lei ?? ""));
+    const lei = String(body.lei ?? "");
+    const check = validateLei(lei);
+    captureRun(ctx, req, env, started, { lei }, check);
     track({
       errors: check.valid
         ? []
@@ -518,8 +526,14 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         hash(pro ? license : req.headers.get("cf-connecting-ip") || "local"),
     );
   async function run(raw: any, exportZip: boolean) {
-    const register = normalize(raw),
-      result = report(verify(register), register);
+    const register = normalize(raw);
+    const result = await execute(register, exportZip);
+    const tool = path === "/mcp" ? tools[exportZip ? 1 : 0].name : undefined;
+    captureRun(ctx, req, env, started, register, result, tool);
+    return result;
+  }
+  async function execute(register: Register, exportZip: boolean) {
+    const result = report(verify(register), register);
     if (!exportZip || !result.valid) return result;
     if (
       !pro &&
@@ -554,7 +568,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       async () => (pro = await licensed(env, license)),
       () => meter().reserve("mcp", pro),
       run,
-      () => {
+      (lei, check) => {
+        if (lei && check)
+          captureRun(ctx, req, env, started, { lei }, check, tools[2].name);
         if (runStage(req))
           emitOps(ctx, req, { app, kind: "funnel", stage: "mcp_call", route });
       },

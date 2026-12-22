@@ -35,6 +35,10 @@ POST /api/v1/entitlement with Authorization Bearer and the Polar license key. On
 
 A successful non-sample register verification emits own_data_success alongside real_run. Built-in DORATEST register replays count as samples. Paid orders use checkout_paid.
 
+The Pro pricing disclosure submits an email and optional note to `POST /api/price-feedback`. This endpoint forwards up to 1,000 characters of feedback to PiStacks ops independently of checkout tracking.
+
+The optional Worker secret `OPS_EVAL_INGEST_TOKEN` enables background quality review for register checks, compilation, extraction, ZIP validation and LEI checks, including corresponding MCP calls. Without it, the Worker skips eval ingestion. Payloads include scrubbed normalized inputs and result summaries under 64 KiB, retained for up to 30 days. Raw uploads, compiled ZIPs and download links are excluded. Use `X-PiStack-Internal: 1` or `?internal=1` for QA and replays. Sample and preview runs are excluded.
+
 Downloads expire after 24 hours. Treat package URLs, owner keys and supplier links as secrets. Supplier invitations store a snapshot in SQLite. Load submitted answers before creating invitations for a changed snapshot. Replacing a workspace snapshot invalidates earlier invitations. Keep the browser session open or retain the owner key securely. Badges are opt-in self-submitted preflight results. They do not verify entity ownership.
 
 Run npx wrangler deploy to deploy. A v-prefixed Git tag starts the OIDC publication workflow. Match server.json to the release version before tagging.

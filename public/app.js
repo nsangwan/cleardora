@@ -541,3 +541,34 @@ if (
     }
   };
 }
+
+const priceForm = $("price-feedback");
+if (priceForm) {
+  priceForm.onsubmit = async (event) => {
+    event.preventDefault();
+    const button = priceForm.querySelector("button");
+    if (button.disabled) return;
+    const status = $("price-status");
+    button.disabled = true;
+    status.textContent = "Sending feedback…";
+    try {
+      const response = await fetch("/api/price-feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.fromEntries(new FormData(priceForm))),
+      });
+      const result = await response.json();
+      if (response.ok && result.ok) {
+        priceForm.reset();
+        priceForm.hidden = true;
+        status.textContent = "Thank you. We received your feedback.";
+      } else {
+        status.textContent = result.error || "Please try again.";
+      }
+    } catch {
+      status.textContent = "We couldn’t send your feedback. Please try again.";
+    } finally {
+      button.disabled = false;
+    }
+  };
+}

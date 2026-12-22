@@ -548,3 +548,23 @@ footer a {
 .exit [hidden] {
   display: none;
 }
+
+.price-feedback {
+  margin: 8px 0 16px;
+  color: #36546b;
+}
+.price-feedback summary {
+  padding: 6px 0;
+  font-size: 0.9375rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.price-feedback summary:hover {
+  color: #152f49;
+}
+.price-feedback label {
+  margin: 14px 0 6px;
+}
+.price-feedback input {
+  display: block;
+}

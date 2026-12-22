@@ -329,7 +329,7 @@ export async function mcp(
   access: boolean | (() => Promise<boolean>),
   quota: () => Promise<boolean>,
   run: (input: any, compile: boolean) => Promise<any>,
-  onCall?: () => void,
+  onCall?: (lei?: string, check?: ReturnType<typeof validateLei>) => void,
 ) {
   let pro = access === true;
   const { id, method, params } = body ?? {};
@@ -411,7 +411,10 @@ export async function mcp(
         : i === 2
           ? validateLei(leiArg!)
           : await run(registerArg!.register, i === 1);
-    if (allowed) onCall?.();
+    if (allowed) {
+      if (i === 2) onCall?.(leiArg!, data);
+      else onCall?.();
+    }
   } catch {
     data = {
       error: "Invalid register. Supply parameters and template arrays.",
