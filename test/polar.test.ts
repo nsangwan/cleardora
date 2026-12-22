@@ -428,6 +428,7 @@ it("retries failed paid deliveries without losing entitlement or replaying ackno
 it("counts only activated checkout navigations and suppresses rapid repeats", async () => {
   const spy = vi.spyOn(ops, "emitOps");
   const navigation = {
+    "sec-fetch-site": "same-origin",
     "sec-fetch-user": "?1",
     "sec-fetch-mode": "navigate",
     "sec-fetch-dest": "document",
@@ -458,6 +459,14 @@ it("counts only activated checkout navigations and suppresses rapid repeats", as
       await redirect({ ...navigation, cookie: cookie!.split(";")[0] }, path),
     ).toBeNull();
   }
+  await redirect({ ...navigation, "sec-fetch-site": "cross-site" });
+  await redirect(
+    { ...navigation, "sec-fetch-site": "same-site" },
+    "https://dora.pistacks.com/api/checkout/pro",
+  );
+  const { "sec-fetch-site": site, ...direct } = navigation;
+  expect(await redirect(direct)).toBeNull();
+  expect(await redirect({ ...direct, "sec-fetch-site": "none" })).toBeNull();
   await redirect({});
   await redirect(navigation, "/checkout/pro", "HEAD");
   await redirect(navigation, "/checkout/unknown");
@@ -465,6 +474,8 @@ it("counts only activated checkout navigations and suppresses rapid repeats", as
   for (const extra of [
     { "user-agent": "Mozilla/5.0 (ExampleBot)" },
     { "user-agent": "curl/8.0" },
+    { "user-agent": "Mozilla/5.0 Playwright" },
+    { "x-preview": "1" },
     { "sec-purpose": "prefetch" },
     { purpose: "prefetch", "sec-purpose": "other" },
     { "x-purpose": "prerender" },
@@ -472,14 +483,14 @@ it("counts only activated checkout navigations and suppresses rapid repeats", as
     { "sec-fetch-dest": "iframe" },
     { "sec-fetch-mode": "cors" },
   ] as Record<string, string>[])
-    await redirect({ ...navigation, ...extra });
+    expect(await redirect({ ...navigation, ...extra })).toBeNull();
   await worker.fetch(
     new Request(new URL("/checkout/pro", url), { headers: navigation }),
     { ...env, POLAR_CHECKOUT_URL: "" } as unknown as Env,
     createExecutionContext(),
   );
   expect(spy.mock.calls.map((c) => c[2])).toEqual(
-    Array(2).fill(expect.objectContaining({ stage: "upgrade_click" })),
+    Array(4).fill(expect.objectContaining({ stage: "upgrade_click" })),
   );
 });
 
@@ -631,4 +642,25 @@ it("does not send discovery or malformed bearer requests to Polar", async () => 
     expect(r.status).toBe(200);
   }
   expect(validate).not.toHaveBeenCalled();
+});
+
+it("distinguishes sample replays, failed runs and successful own registers with a Pro CTA", async () => {
+  const spy = vi.spyOn(ops, "emitOps");
+  const example = JSON.stringify(sample(0));
+  const own = JSON.parse(
+    example.replaceAll("990000DORATEST000133", "5493001KJTIIGC8Y1R12"),
+  );
+  await request("/api/validate", sample(0));
+  await request("/api/validate", {});
+  const result = await (await request("/api/validate", own)).json<any>();
+  expect(result.valid).toBe(true);
+  expect(result.proUpgrade.url).toBe(
+    "https://cleardora.pistacks.com/checkout/pro",
+  );
+  expect(
+    spy.mock.calls
+      .map((c) => c[2])
+      .filter((e) => e.kind === "funnel")
+      .map((e) => e.stage),
+  ).toEqual(["sample_run", "real_run", "real_run", "own_data_success"]);
 });

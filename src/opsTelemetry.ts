@@ -19,6 +19,7 @@ export type OpsEventPayload =
         | "pageview"
         | "sample_run"
         | "real_run"
+        | "own_data_success"
         | "mcp_call"
         | "upgrade_click"
         | "email_capture"

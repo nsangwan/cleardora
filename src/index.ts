@@ -118,10 +118,19 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       req.method === "GET" &&
       (path === "/checkout/pro" || path === "/api/checkout/pro") &&
       !synthetic(req) &&
+      h.get("x-preview") !== "1" &&
       browserAgent(h.get("user-agent") ?? "") &&
+      // Direct opens (including page.goto) can also carry Sec-Fetch-User.
+      // Keep web links from external MCP clients eligible.
+      ["same-origin", "same-site", "cross-site"].includes(
+        h.get("sec-fetch-site") ?? "",
+      ) &&
       h.get("sec-fetch-user") === "?1" &&
       h.get("sec-fetch-mode") === "navigate" &&
       h.get("sec-fetch-dest") === "document" &&
+      !/playwright|puppeteer|selenium|preview/i.test(
+        h.get("user-agent") ?? "",
+      ) &&
       !/prefetch|prerender/i.test(
         [h.get("sec-purpose"), h.get("purpose"), h.get("x-purpose")].join(" "),
       ) &&
@@ -376,14 +385,25 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     result: { errors: { id: string; message: string }[] },
     register?: Register,
   ) {
-    const stage = runStage(req);
-    if (!stage) return;
+    const requested = runStage(req);
+    if (!requested) return;
+    // MCP clients can replay /api/sample without the workbench's X-Sample.
+    const entity = register?.tables[ids[0]]?.[0]?.entityLei;
+    const stage = entity?.startsWith("990000DORATEST")
+      ? "sample_run"
+      : requested;
     // Empty or undecodable submissions are not sample interactions.
-    if (stage === "sample_run" && !register?.tables[ids[0]]?.[0]?.entityLei)
-      return;
+    if (stage === "sample_run" && !entity) return;
     emitOps(ctx, req, { app, route, kind: "funnel", stage });
     if (stage === "sample_run") return;
     const first = result.errors[0];
+    if (!first && entity)
+      emitOps(ctx, req, {
+        app,
+        route,
+        kind: "funnel",
+        stage: "own_data_success",
+      });
     if (first)
       emitOps(ctx, req, {
         app,
