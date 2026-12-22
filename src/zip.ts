@@ -1,7 +1,7 @@
 import { unzipSync } from "fflate";
-import { parse } from "csv-parse/sync";
+import { CsvError, parse } from "csv-parse/sync";
 import { ids, schemas, normalize, type Row } from "./templates";
-import { issue, verify, date, type Issue } from "./verifier";
+import { rules, issue, verify, date, type Issue } from "./verifier";
 import { reportPackage, report } from "./compiler";
 export function decode(b: Uint8Array) {
   if (b[0] === 239 && b[1] === 187 && b[2] === 191) throw Error("BOM");
@@ -18,8 +18,14 @@ export const encodingIssue = (file: string) =>
 export function validateZip(bytes: Uint8Array, filename: string) {
   const problems: Issue[] = [];
   const r = normalize({});
-  const result = () => ({ register: r, ...verify(r, problems) });
-  let files: Record<string, Uint8Array> = {};
+  // Keep incompatible columns out of the 4.0 register and its downstream checks.
+  const unmappedTables: Record<string, Row[]> = {};
+  const result = () => ({
+    register: r,
+    ...(Object.keys(unmappedTables).length ? { unmappedTables } : {}),
+    ...verify(r, problems),
+  });
+  const files: Record<string, Uint8Array> = Object.create(null);
   try {
     let size = 0,
       count = 0;
@@ -31,6 +37,7 @@ export function validateZip(bytes: Uint8Array, filename: string) {
           ++count > 64 ||
           (size += f.originalSize) > 8 * 1024 * 1024 ||
           names.has(f.name) ||
+          f.name === "__proto__" ||
           f.name.includes("..") ||
           f.name.includes("\\")
         )
@@ -39,8 +46,41 @@ export function validateZip(bytes: Uint8Array, filename: string) {
         return !f.name.endsWith("/");
       },
     });
+    const paths = Object.keys(raw);
+    if (
+      paths.length === 2 &&
+      paths.some(
+        (path) =>
+          /(^|\/)instance-status\.csv$/.test(path) &&
+          Object.hasOwn(
+            raw,
+            path.replace(/instance-status\.csv$/, "detailed-feedback.csv"),
+          ),
+      )
+    ) {
+      return {
+        register: r,
+        valid: false,
+        passed: 0,
+        errors: [
+          issue(
+            2,
+            "ZIP",
+            "documentInfo",
+            "This is a feedback archive, not a register.",
+            "Upload the original xBRL-CSV reporting package.",
+          ),
+        ],
+        warnings: [],
+        checks: rules.map((rule) => ({
+          ...rule,
+          status: rule.id === "DORA-02" ? "error" : "skipped",
+        })),
+        baseline: "Register checks skipped for a feedback archive.",
+      };
+    }
     const prefix =
-      Object.keys(raw)
+      paths
         .find((x) => x.endsWith("META-INF/reportPackage.json"))
         ?.split("META-INF/")[0] ?? "";
     for (const [name, b] of Object.entries(raw)) {
@@ -95,17 +135,40 @@ export function validateZip(bytes: Uint8Array, filename: string) {
       const content = read("reports/" + name + ".csv");
       if (problems.length !== before) return [];
       const [head, ...body] = parse(content) as string[][];
+      const records = () =>
+        body.map(
+          (values) =>
+            Object.fromEntries(head.map((k, i) => [k, values[i]])) as Row,
+        );
       if (
         !head ||
         head.length !== cols.length ||
         !cols.every((k) => head.includes(k))
-      )
+      ) {
+        if (
+          head &&
+          ids.includes(name) &&
+          new Set(head).size === head.length &&
+          head.every((k) => /^c[0-9]{4}$/.test(k))
+        ) {
+          problems.push(
+            issue(
+              4,
+              name,
+              "header",
+              "Incompatible template columns in " +
+                name +
+                ". Rows excluded from 4.0 validation.",
+              "Map the source columns to the 4.0 template before filing.",
+            ),
+          );
+          unmappedTables[name] = records();
+          return [];
+        }
         throw Error();
-      return body.map(
-        (values) =>
-          Object.fromEntries(head.map((k, i) => [k, values[i]])) as Row,
-      );
-    } catch {
+      }
+      return records();
+    } catch (error) {
       problems.push(
         issue(
           num,
@@ -115,7 +178,7 @@ export function validateZip(bytes: Uint8Array, filename: string) {
           "Restore the exact header even for an empty table. Keep RFC 4180 rows aligned.",
         ),
       );
-      if (num === 4 && files["reports/" + name + ".csv"])
+      if (num === 4 && error instanceof CsvError)
         problems.push(
           issue(
             6,
@@ -152,7 +215,7 @@ export function validateZip(bytes: Uint8Array, filename: string) {
       !fi.some(
         (x) =>
           x.templateID === id.toUpperCase() &&
-          x.reported === String(!!r.tables[id].length),
+          x.reported === String(!!(unmappedTables[id] ?? r.tables[id]).length),
       )
     )
       problems.push(
