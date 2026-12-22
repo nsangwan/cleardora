@@ -1,5 +1,6 @@
 import { OPS_APP, runStage } from "./opsTelemetry";
 import { ids, type Register } from "./templates";
+import { rules, type Issue } from "./verifier";
 
 declare global {
   interface Env {
@@ -10,10 +11,9 @@ declare global {
 type Outcome = {
   valid?: boolean;
   passed?: number;
-  checks?: unknown[];
-  warnings?: unknown[];
-  errors?: unknown[];
-  error?: string;
+  checks?: { id: string; status: string }[];
+  warnings?: Issue[];
+  errors?: Issue[];
   status?: number;
   format?: boolean;
   expectedCheckDigits?: string | null;
@@ -21,10 +21,16 @@ type Outcome = {
 };
 
 const redacted = "[REDACTED]";
-function scrub(text: string) {
-  // Drop oversized cells whole so a truncated credential cannot escape detection.
+export function scrub(text: string) {
+  // Drop oversized strings whole so a truncated credential cannot escape detection.
   if (text.length > 2048) return "[omitted]";
+  // Decode ASCII escapes before matching, including mixed literal/encoded addresses.
   return text
+    .replace(/%([0-7][a-f0-9])/gi, (_, hex) =>
+      String.fromCharCode(parseInt(hex, 16)),
+    )
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, redacted)
+    .replace(/\+?\(?\d(?:[().\s-]*\d){6,}/g, redacted)
     .replace(
       /(?:api[-_ ]?key|password|passwd|secret|token|cookie|authorization|private[-_ ]?key|license[-_ ]?key)["']?\s*[:=][\s\S]*|-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*/gi,
       redacted,
@@ -34,52 +40,27 @@ function scrub(text: string) {
       /(?:sk[-_]|pk_|whsec_|gh[pousr]_|github_pat_|apify_api_|polar_|AKIA|AIza|xox[baprs]-|eyJ)[a-z0-9_.~-]+/gi,
       redacted,
     )
-    .replace(/\b[a-f0-9]{32,}\b/gi, redacted)
-    .replace(/(?:\d[\s-]*){12,}\d/g, redacted);
+    .replace(/\b[a-f0-9]{32,}\b/gi, redacted);
 }
 
-// Only walk normalized tables and verifier output. Cap work before serialization.
-function bounded(value: unknown, limit: number) {
-  let remaining = limit;
-  function visit(item: unknown): unknown {
-    if (remaining <= 0) return "[omitted]";
-    remaining -= 8;
-    if (typeof item === "string") {
-      const clean = scrub(item);
-      remaining -= clean.length;
-      return clean;
-    }
-    if (typeof item === "number" && Math.abs(item) >= 1e12) return redacted;
-    if (Array.isArray(item)) {
-      const out = [];
-      for (const entry of item) {
-        if (remaining <= 0) break;
-        out.push(visit(entry));
-      }
-      return out;
-    }
-    if (!item || typeof item !== "object") return item;
-    const out: Record<string, unknown> = Object.create(null);
-    for (const [key, entry] of Object.entries(item)) {
-      if (remaining <= 0) break;
-      remaining -= key.length;
-      out[scrub(key)] =
-        /secret|token|password|authorization|cookie|api[-_ ]?key|cardNumber|^pan$/i.test(
-          key,
-        )
-          ? redacted
-          : visit(entry);
-    }
-    return out;
-  }
-  const result = visit(value);
-  const bytes = new TextEncoder().encode(JSON.stringify(result));
-  if (remaining > 0 && bytes.length <= limit) return result;
-  const summary = {
-    truncated: true,
-    preview: new TextDecoder().decode(bytes.subarray(0, limit / 2 - 64)),
+// Only project known templates and rules. The summary size is independent of
+// register size, and verifier messages and fixes can echo arbitrary cell text.
+function summarizeInput(input: Register | { lei: string }) {
+  if ("lei" in input) return { hasLei: input.lei.length > 0 };
+  return {
+    schemaVersion: "4.0",
+    rowCounts: Object.fromEntries(
+      ids.map((id) => [id, input.tables[id]?.length ?? 0]),
+    ),
   };
-  return Array.isArray(value) ? [summary] : summary;
+}
+
+function summarizeIssues(issues: Issue[] = []) {
+  const counts = new Map<string, number>();
+  for (const { id } of issues) counts.set(id, (counts.get(id) ?? 0) + 1);
+  return rules
+    .filter((rule) => counts.has(rule.id))
+    .map(({ id, ebaRuleRef }) => ({ id, ebaRuleRef, count: counts.get(id) }));
 }
 
 export function captureRun(
@@ -100,6 +81,7 @@ export function captureRun(
   // Yield before scrubbing so even local serialization stays off the response path.
   async function send() {
     await new Promise((resolve) => setTimeout(resolve, 0));
+    const summary = summarizeInput(input);
     const {
       valid,
       passed,
@@ -107,38 +89,48 @@ export function captureRun(
       format,
       expectedCheckDigits,
       status,
-      error,
       manifest,
     } = result;
     const payload = {
       app: OPS_APP,
       route: new URL(req.url).pathname,
       runId: crypto.randomUUID(),
-      inputPayload: bounded(
-        tool
-          ? { tool, arguments: "lei" in input ? input : { register: input } }
-          : input,
-        36000,
-      ),
-      outputPayload: bounded(
-        {
-          valid,
-          passed,
-          checks,
-          format,
-          expectedCheckDigits,
-          status,
-          error,
-          zipBytes: manifest?.bytes,
-        },
-        10000,
-      ),
-      warnings: bounded(result.warnings ?? [], 8000),
-      errors: bounded(result.errors ?? [], 8000),
+      inputPayload: tool
+        ? { tool, arguments: "lei" in input ? summary : { register: summary } }
+        : summary,
+      outputPayload: {
+        valid,
+        passed,
+        checks: checks?.flatMap((check) => {
+          const rule = rules.find((rule) => rule.id === check.id);
+          return rule && ["pass", "warning", "error"].includes(check.status)
+            ? [
+                {
+                  id: rule.id,
+                  ebaRuleRef: rule.ebaRuleRef,
+                  status: check.status,
+                },
+              ]
+            : [];
+        }),
+        format,
+        expectedCheckDigits:
+          expectedCheckDigits && /^\d{2}$/.test(expectedCheckDigits)
+            ? expectedCheckDigits
+            : undefined,
+        status,
+        zipBytes: manifest?.bytes,
+      },
+      warnings: summarizeIssues(result.warnings),
+      errors: summarizeIssues(result.errors),
       durationMs,
       ts: new Date(started).toISOString(),
     };
-    const body = JSON.stringify(payload);
+    const body = JSON.stringify(payload, function (key, value) {
+      // Generated UUIDs and timestamps can resemble phone numbers.
+      if (this === payload && (key === "runId" || key === "ts")) return value;
+      return typeof value === "string" ? scrub(value) : value;
+    });
     if (new TextEncoder().encode(body).length >= 65536) return;
     await fetch("https://ops.pistacks.com/v1/evals/real-runs", {
       method: "POST",

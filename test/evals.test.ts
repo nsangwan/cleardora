@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { env } from "cloudflare:workers";
 import worker from "../src/index";
 import { sample } from "../src/samples";
+import { captureRun, scrub } from "../src/realRuns";
+import { issue } from "../src/verifier";
 import { ids } from "../src/templates";
 
 const ingest = vi.fn<typeof fetch>();
@@ -140,7 +142,7 @@ it("authenticates in waitUntil and survives a failed real-run POST", async () =>
     app: "cleardora",
     route: "/api/lei",
     runId: expect.any(String),
-    inputPayload: { lei },
+    inputPayload: { hasLei: true },
     outputPayload: { valid: true },
     errors: [],
     warnings: [],
@@ -162,9 +164,82 @@ it("bounds multilingual registers and scrubs secrets and card numbers before upl
   const body = String(ingest.mock.calls[0][1]?.body);
   expect(new TextEncoder().encode(body).length).toBeLessThan(65536);
   expect(body).not.toMatch(/abc123|hidden|4111|private/);
-  expect(body).toContain("[REDACTED]");
-  expect(JSON.parse(body).inputPayload.truncated).toBe(true);
+  expect(body).not.toContain("字");
+  expect(JSON.parse(body).inputPayload.rowCounts[ids[0]]).toBe(151);
 });
+const contacts = [
+  "Sasha Exampleton",
+  "sasha+ops@example.test",
+  "sasha%2Bops%40example%2Etest",
+  "+1 (202) 555-0147",
+  "2025550147",
+];
+it("omits register identities and echoed validation text from serialized API and MCP uploads", async () => {
+  const register = sample();
+  const text = contacts.join(" ");
+  register.parameters.entityID = text;
+  Object.assign(register.tables[ids[0]][0], {
+    entityLei: lei,
+    name: contacts[0],
+    country: text,
+  });
+  Object.assign(register.tables[ids[10]][0], {
+    legalName: text,
+    latinName: text,
+    providerId: text,
+  });
+  for (const [path, data] of [
+    ["/api/validate", register],
+    ["/mcp", rpc("validate_dora_roi", { register })],
+    ["/api/lei", { lei: text }],
+  ] as const) {
+    ingest.mockClear();
+    await (await post(path, data)).flush();
+    const body = String(ingest.mock.calls[0][1]?.body);
+    for (const value of [...contacts, lei]) expect(body).not.toContain(value);
+    const payload = JSON.parse(body);
+    expect(payload.outputPayload.valid).toBe(false);
+    if (path !== "/api/lei") {
+      expect(payload.errors).toContainEqual(
+        expect.objectContaining({ id: "DORA-03", count: expect.any(Number) }),
+      );
+      expect(payload.outputPayload.checks).toHaveLength(30);
+    }
+  }
+});
+
+it("only sends known rule codes and counts for warnings and errors", async () => {
+  const text = contacts.join(" ");
+  const diagnostic = issue(1, text, text, text, text);
+  const waitUntil = vi.fn();
+  captureRun(
+    { waitUntil } as unknown as ExecutionContext,
+    new Request("https://unit.test/api/validate"),
+    { ...env, OPS_EVAL_INGEST_TOKEN: "test-only" },
+    Date.now(),
+    { lei },
+    {
+      warnings: [{ ...diagnostic, severity: "warning" }],
+      errors: [diagnostic, diagnostic],
+      checks: [{ id: diagnostic.id, status: text }],
+      expectedCheckDigits: text,
+    },
+  );
+  await waitUntil.mock.calls[0][0];
+  const body = String(ingest.mock.calls[0][1]?.body);
+  for (const value of contacts) expect(body).not.toContain(value);
+  const rule = { id: "DORA-01", ebaRuleRef: "EBA-330" };
+  expect(JSON.parse(body)).toMatchObject({
+    warnings: [{ ...rule, count: 1 }],
+    errors: [{ ...rule, count: 2 }],
+    outputPayload: { checks: [] },
+  });
+});
+
+it.each(contacts.slice(1))("redacts embedded contact data %s", (value) => {
+  expect(scrub("before " + value + " after")).toBe("before [REDACTED] after");
+});
+
 it("captures each execution once, excluding MCP discovery and invalid calls", async () => {
   const register = sample();
   register.tables[ids[0]][0].entityLei = lei;
