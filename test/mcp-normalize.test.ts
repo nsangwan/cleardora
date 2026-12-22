@@ -791,3 +791,29 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
     );
   });
 });
+
+it("keeps upgrade links without suggesting register repairs for plan and quota limits", async () => {
+  for (const status of [402, 429]) {
+    const response = await mcp(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "compile_dora_xbrl_csv",
+          arguments: { register: sample(1) },
+        },
+      },
+      false,
+      async () => status === 402,
+      async () => ({ status: 402, error: "Pro required", valid: true }),
+    );
+    const { result } = await response.json<any>();
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.status).toBe(status);
+    expect(result.structuredContent.repairHint).toBeUndefined();
+    expect(result._meta.upgrade.checkoutUrl).toBe(
+      "https://cleardora.pistacks.com/checkout/pro",
+    );
+  }
+});

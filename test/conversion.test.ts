@@ -85,7 +85,7 @@ describe("GET /api/v1/config", () => {
 });
 
 describe("POST /api/v1/intent", () => {
-  it("records upgrade_click telemetry once and respects X-PiStack-Internal", async () => {
+  it("accepts legacy intent calls without counting them as checkouts", async () => {
     const emitSpy = vi
       .spyOn(opsTelemetry, "emitOps")
       .mockImplementation(() => {});
@@ -112,21 +112,8 @@ describe("POST /api/v1/intent", () => {
     expect(await res.json()).toEqual({
       ok: true,
       action: "upgrade_click",
-      recorded: true,
+      recorded: false,
     });
-    expect(emitSpy).toHaveBeenCalledTimes(1);
-    expect(emitSpy).toHaveBeenCalledWith(
-      ctx,
-      expect.any(Request),
-      expect.objectContaining({
-        app: "cleardora",
-        kind: "funnel",
-        stage: "upgrade_click",
-        route: "/api/v1/intent",
-        context: "pro:post_run_pro:EUR",
-      }),
-    );
-
     const internalRes = await handleIntentRequest(
       new Request("https://dora.pistacks.com/api/v1/intent", {
         method: "POST",
@@ -150,7 +137,7 @@ describe("POST /api/v1/intent", () => {
       action: "upgrade_click",
       recorded: false,
     });
-    expect(emitSpy).toHaveBeenCalledTimes(1);
+    expect(emitSpy).not.toHaveBeenCalled();
   });
 
   it("rejects GET, invalid payloads, and unsupported fields", async () => {
@@ -428,7 +415,7 @@ describe("Conversion UI markers", () => {
       expect(res.status).toBe(200);
       const html = await res.text();
       expect(html).toContain('id="checkout-success-banner"');
-      expect(html).toContain("ClearDORA Pro payment received");
+      expect(html).toContain("Activate ClearDORA Pro");
       expect(html).toContain('id="checkout-success-dismiss"');
       expect(html).toContain('id="wise-invoice-panel"');
       expect(html).toContain('id="wise-invoice-form"');

@@ -207,6 +207,15 @@ export function runStage(request: Request) {
   return request.headers.get("x-sample") === "1" ? "sample_run" : "real_run";
 }
 
+export function browserAgent(ua: string) {
+  return (
+    /^Mozilla\/5\.0 /i.test(ua) &&
+    !/bot|crawl|spider|slurp|bingpreview|headless|curl|wget|python-urllib|pistackverifier|lighthouse|gtmetrix|facebookexternalhit/i.test(
+      ua,
+    )
+  );
+}
+
 export function synthetic(request: Request) {
   const url = new URL(request.url);
   return (
@@ -286,12 +295,9 @@ export async function reportOps(
     const ua = request?.headers.get("user-agent") || "";
     // Ops treats an absent UA as a bot. Keep only the class for opt-in events.
     if (feedback) {
-      const browser =
-        /^Mozilla\/5\.0 /i.test(ua) &&
-        !/bot|crawl|spider|slurp|bingpreview|headless|curl|wget|python-urllib|pistackverifier|lighthouse|gtmetrix|facebookexternalhit/i.test(
-          ua,
-        );
-      headers["User-Agent"] = browser ? "Mozilla/5.0" : "ClearDORA-Bot";
+      headers["User-Agent"] = browserAgent(ua)
+        ? "Mozilla/5.0"
+        : "ClearDORA-Bot";
     } else if (ua) headers["User-Agent"] = ua;
     const opsTask = fetch(OPS_INGEST_URL, {
       method: "POST",

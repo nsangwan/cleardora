@@ -405,7 +405,7 @@ export async function mcp(
   try {
     const allowed = await quota();
     data = !allowed
-      ? { error: "Monthly MCP quota reached." }
+      ? { error: "Monthly MCP quota reached.", status: 429 }
       : i === 3
         ? schemas[templateArg!]
         : i === 2
@@ -417,7 +417,11 @@ export async function mcp(
       error: "Invalid register. Supply parameters and template arrays.",
     };
   }
-  const needsRepairHint = i < 2 && (data.valid === false || !!data.error);
+  const needsRepairHint =
+    i < 2 &&
+    data.status !== 402 &&
+    data.status !== 429 &&
+    (data.valid === false || !!data.error);
   const structuredContent = {
     ...data,
     ...(needsRepairHint

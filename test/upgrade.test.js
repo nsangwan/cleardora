@@ -6,7 +6,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it("sends one /api/v1/intent call per delegated click, suppresses duplicate beacon, and preserves standalone shared events", async () => {
+it("leaves checkout counts to redirects and marks internal checkout links", async () => {
   const listeners = [];
   const post = vi.fn(async () => Response.json({ ok: true }));
   vi.stubGlobal("fetch", post);
@@ -30,104 +30,19 @@ it("sends one /api/v1/intent call per delegated click, suppresses duplicate beac
       new Blob([JSON.stringify({ stage })], { type: "application/json" }),
     );
   }
-  function click(
-    selector,
-    dataset = {},
-    href = "",
-    overlap = true,
-    extra = {},
-  ) {
-    const target = {
-      closest: (query) =>
-        query.split(", ").includes(selector)
-          ? {
-              dataset,
-              getAttribute: () => href,
-              textContent: "Upgrade",
-              ...extra,
-            }
-          : null,
-    };
-    const event = { target, eventPhase: 1 };
-    for (const listener of listeners) listener(event);
-    event.eventPhase = 3;
-    if (overlap) shared("upgrade_click");
-    event.eventPhase = 0;
-  }
-  click(
-    "[data-upgrade-cta]",
-    { upgradeCta: "post_run_pro", upgradeTier: "pro" },
-    "https://buy.polar.sh/test",
-  );
-  click("[data-upgrade-cta]", {}, "/checkout/pro", true, {
-    pathname: "/checkout/pro",
-  });
-  click("[data-ops-upgrade]", { opsUpgrade: "legacy" });
-  click(".upgrade", {}, "", false);
-  click('a[href*="/pricing"]', {}, "/pricing");
-  // Closing an already-open Wise <details> summary should not emit an intent or beacon
-  click(
-    "[data-upgrade-cta]",
-    { upgradeCta: "wise_invoice_toggle", upgradeTier: "wise_invoice" },
-    "",
-    true,
-    { tagName: "SUMMARY", parentElement: { open: true } },
-  );
+  const link = { pathname: "/checkout/pro", search: "" };
+  const click = () =>
+    listeners.forEach((fn) => fn({ target: { closest: () => link } }));
+  click();
+  expect(link.search).toBe("");
   navigator.webdriver = true;
-  click('a[href*="buy.polar.sh"]', {}, "https://buy.polar.sh/test");
-  click("unrelated", {}, "", false);
+  click();
+  expect(link.search).toBe("?internal=1");
   shared("upgrade_click");
   shared("pageview");
-
-  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(7));
-
-  const intentCalls = post.mock.calls.filter(([ep]) => ep === "/api/v1/intent");
-  const beaconCalls = post.mock.calls.filter(([ep]) => ep === beaconUrl);
-  expect(intentCalls).toHaveLength(5);
-  expect(beaconCalls).toHaveLength(2);
-
-  expect(
-    intentCalls.map(([, options]) => ({
-      body: JSON.parse(options.body),
-      internal: options.headers["X-PiStack-Internal"] === "1",
-      keepalive: options.keepalive,
-    })),
-  ).toEqual([
-    {
-      body: { action: "upgrade_click", tier: "pro", source: "post_run_pro" },
-      internal: false,
-      keepalive: true,
-    },
-    {
-      body: { action: "upgrade_click", tier: "pro", source: "legacy" },
-      internal: false,
-      keepalive: true,
-    },
-    {
-      body: { action: "upgrade_click", tier: "pro", source: "Upgrade" },
-      internal: false,
-      keepalive: true,
-    },
-    {
-      body: { action: "upgrade_click", tier: "pro", source: "/pricing" },
-      internal: false,
-      keepalive: true,
-    },
-    {
-      body: {
-        action: "upgrade_click",
-        tier: "pro",
-        source: "https://buy.polar.sh/test",
-      },
-      internal: true,
-      keepalive: true,
-    },
-  ]);
-
-  expect(beaconCalls.map(([, options]) => JSON.parse(options.body))).toEqual([
-    { stage: "upgrade_click" },
-    { stage: "pageview" },
-  ]);
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0][0]).toBe(beaconUrl);
+  expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ stage: "pageview" });
 });
 
 it("offers Polar Pro and Wise B2B invoice in the result panel after verification and compilation", async () => {

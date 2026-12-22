@@ -425,27 +425,72 @@ it("retries failed paid deliveries without losing entitlement or replaying ackno
   expect(await lookup()).toEqual({ pro: true });
 });
 
-it("tracks redirects and the Wise fallback once per GET and ignores URL input", async () => {
+it("counts only activated checkout navigations and suppresses rapid repeats", async () => {
   const spy = vi.spyOn(ops, "emitOps");
+  const navigation = {
+    "sec-fetch-user": "?1",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-dest": "document",
+    "user-agent": "Mozilla/5.0 (Test)",
+  };
+  const redirect = async (
+    headers: Record<string, string>,
+    path = "/checkout/pro",
+    method = "GET",
+  ) => {
+    const res = await worker.fetch(
+      new Request(new URL(path, url), { headers, method }),
+      env,
+      createExecutionContext(),
+    );
+    expect(res.status).toBe(307);
+    expect(res.headers.get("Location")).toBe(env.POLAR_CHECKOUT_URL);
+    expect(res.headers.get("Cache-Control")).toContain("no-store");
+    return res.headers.get("set-cookie");
+  };
   for (const path of [
     "/checkout/pro",
     "/api/checkout/pro?url=https://example.org",
   ]) {
-    const r = await request(path);
-    expect(r.status).toBe(307);
-    expect(r.headers.get("Location")).toBe(env.POLAR_CHECKOUT_URL);
-    expect(r.headers.get("Cache-Control")).toContain("no-store");
+    const cookie = await redirect(navigation, path);
+    expect(cookie).toContain("Max-Age=30");
+    expect(
+      await redirect({ ...navigation, cookie: cookie!.split(";")[0] }, path),
+    ).toBeNull();
   }
-  expect(
-    (
-      await request("/checkout/pro", undefined, "", {
-        ...env,
-        POLAR_CHECKOUT_URL: "https://example.org",
-      } as unknown as Env)
-    ).status,
-  ).toBe(200);
+  await redirect({});
+  await redirect(navigation, "/checkout/pro", "HEAD");
+  await redirect(navigation, "/checkout/unknown");
+  await redirect(navigation, "/checkout/pro?internal=1");
+  for (const extra of [
+    { "user-agent": "Mozilla/5.0 (ExampleBot)" },
+    { "user-agent": "curl/8.0" },
+    { "sec-purpose": "prefetch" },
+    { purpose: "prefetch", "sec-purpose": "other" },
+    { "x-purpose": "prerender" },
+    { "sec-fetch-user": "?0" },
+    { "sec-fetch-dest": "iframe" },
+    { "sec-fetch-mode": "cors" },
+  ] as Record<string, string>[])
+    await redirect({ ...navigation, ...extra });
+  await worker.fetch(
+    new Request(new URL("/checkout/pro", url), { headers: navigation }),
+    { ...env, POLAR_CHECKOUT_URL: "" } as unknown as Env,
+    createExecutionContext(),
+  );
   expect(spy.mock.calls.map((c) => c[2])).toEqual(
-    Array(3).fill(expect.objectContaining({ stage: "upgrade_click" })),
+    Array(2).fill(expect.objectContaining({ stage: "upgrade_click" })),
+  );
+});
+
+it("routes Polar's old success URL to canonical license activation", async () => {
+  const response = await exports.default.fetch(
+    "https://dora.pistacks.com/?checkout=success&other=ignored",
+    { redirect: "manual" },
+  );
+  expect(response.status).toBe(302);
+  expect(response.headers.get("location")).toBe(
+    "https://cleardora.pistacks.com/pricing?checkout=success",
   );
 });
 

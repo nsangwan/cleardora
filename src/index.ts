@@ -24,6 +24,8 @@ import { extract } from "./extract";
 import { mcpMetadata, mcp, versions, serverInfo, tools } from "./mcp";
 import { routes, page, badge, base } from "./pages";
 import {
+  browserAgent,
+  synthetic,
   runStage,
   emitOps,
   OPS_APP as app,
@@ -107,21 +109,49 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         { error: "Checkout unavailable", wiseInvoiceUrl: WISE_INVOICE_URL },
         503,
       );
+    if (!location) return html(page("/pricing", live, true));
+    const headers = new Headers({ Location: location });
+    // Require a user-activated browser navigation for telemetry only. Clients
+    // without Fetch Metadata still get the same checkout redirect.
+    const h = req.headers;
     if (
       req.method === "GET" &&
-      !/prefetch/i.test(
-        req.headers.get("sec-purpose") || req.headers.get("purpose") || "",
-      )
-    )
+      (path === "/checkout/pro" || path === "/api/checkout/pro") &&
+      !synthetic(req) &&
+      browserAgent(h.get("user-agent") ?? "") &&
+      h.get("sec-fetch-user") === "?1" &&
+      h.get("sec-fetch-mode") === "navigate" &&
+      h.get("sec-fetch-dest") === "document" &&
+      !/prefetch|prerender/i.test(
+        [h.get("sec-purpose"), h.get("purpose"), h.get("x-purpose")].join(" "),
+      ) &&
+      !/(?:^|;\s*)__Host-cd_checkout=1(?:;|$)/.test(h.get("cookie") ?? "")
+    ) {
+      headers.set(
+        "Set-Cookie",
+        "__Host-cd_checkout=1; Max-Age=30; Path=/; Secure; HttpOnly; SameSite=Lax",
+      );
       emitOps(ctx, req, {
         app,
         kind: "funnel",
         stage: "upgrade_click",
         route: "/checkout/pro",
       });
-    if (!location) return html(page("/pricing", live, true));
-    return new Response(null, { status: 307, headers: { Location: location } });
+    }
+    return new Response(null, { status: 307, headers });
   }
+  // The existing Polar link returns to the old origin. Keep sessionStorage
+  // activation on the same host as the workbench.
+  if (
+    get &&
+    url.hostname === "dora.pistacks.com" &&
+    path === "/" &&
+    url.searchParams.get("checkout") === "success"
+  )
+    return new Response(null, {
+      status: 302,
+      headers: { Location: base + "/pricing?checkout=success" },
+    });
   if (path === "/api/v1/entitlement" && !post)
     return fail("POST required", 405);
   if (path === "/health" && get) return json({ ok: true });

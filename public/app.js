@@ -16,40 +16,10 @@ const BILLING_CURRENCIES = ["EUR", "GBP", "USD", "CAD"];
 document.addEventListener(
   "click",
   (event) => {
-    const link = event.target?.closest?.(
-      '[data-upgrade-cta], [data-ops-upgrade], .upgrade, a[href*="buy.polar.sh"], a[href*="/pricing"]',
-    );
-    if (!link) return;
-    event.clearDoraUpgradeSent = true;
-    // Checkout GETs record their own event, including when JavaScript is off.
-    if (
-      link.pathname === "/checkout/pro" ||
-      link.pathname === "/api/checkout/pro"
-    ) {
-      if (isInternal()) link.search = "?internal=1";
-      return;
-    }
-    if (link.tagName === "SUMMARY" && link.parentElement?.open) return;
-    const source = (
-      link.dataset?.upgradeCta ||
-      link.dataset?.opsUpgrade ||
-      link.getAttribute?.("href") ||
-      link.textContent?.trim() ||
-      "upgrade"
-    ).slice(0, 80);
-    const tier = link.dataset?.upgradeTier || "pro";
-    const payload = { action: "upgrade_click", tier, source };
-    const currency = $("lead-currency")?.value;
-    if (currency && BILLING_CURRENCIES.includes(currency))
-      payload.currency = currency;
-    const headers = { "Content-Type": "application/json" };
-    if (isInternal()) headers["X-PiStack-Internal"] = "1";
-    fetch("/api/v1/intent", {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-      keepalive: true,
-    }).catch(() => {});
+    if (!isInternal()) return;
+    const link = event.target?.closest?.("a[href]");
+    if (link && ["/checkout/pro", "/api/checkout/pro"].includes(link.pathname))
+      link.search = "?internal=1";
   },
   true,
 );
