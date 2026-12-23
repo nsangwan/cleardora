@@ -308,11 +308,27 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
     const access = vi.fn(async () => false);
     const quota = vi.fn(async () => true);
     const run = vi.fn(async () => ({}));
+    const onCall = vi.fn();
     for (const name of ["validate_dora_roi", "compile_dora_xbrl_csv"]) {
       for (const [args, rules] of [
-        [{ contracts: tables["b_02.01"] }, ["DORA-03"]],
-        [{ parameters, tables: root }, ["DORA-15"]],
-        [{ tables: root, contracts: { contractRef: "A" } }, ["DORA-03"]],
+        ...[
+          undefined,
+          null,
+          [],
+          {},
+          [{}],
+          [{ probe: true }],
+          { rows: [{ serviceCode: " " }] },
+        ].map((value) => [
+          { parameters, tables: { ...tables, "b_02.02": value } },
+          ["DORA-16"],
+        ]),
+        [{ contracts: tables["b_02.01"] }, ["DORA-03", "DORA-16"]],
+        [{ parameters, tables: root }, ["DORA-15", "DORA-16"]],
+        [
+          { tables: root, contracts: { contractRef: "A" } },
+          ["DORA-03", "DORA-16"],
+        ],
         [{ parameters, tables: { ...tables, "b_02.01": [] } }, ["DORA-15"]],
         [
           {
@@ -334,6 +350,7 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
           access,
           quota,
           run,
+          onCall,
         );
         const { error } = await response.json<any>();
         expect(error.code).toBe(-32602);
@@ -343,6 +360,7 @@ describe("Genuine DORA-03 and DORA-07 mismatches MUST still fail", () => {
         );
       }
     }
+    expect(onCall).not.toHaveBeenCalled();
     expect(access).not.toHaveBeenCalled();
     expect(quota).not.toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
@@ -612,7 +630,10 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
       contracts: singleContract,
     });
     expect(res3.error.code).toBe(-32602);
-    expect(res3.error.data.repairHint.failingRules).toEqual(["DORA-03"]);
+    expect(res3.error.data.repairHint.failingRules).toEqual([
+      "DORA-03",
+      "DORA-16",
+    ]);
   });
 
   it("unwraps nested wrapper combinations (input/register/roi/data/payload) and stringified JSON tables/arrays", async () => {
@@ -732,22 +753,8 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
         "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
     });
 
-    // Calling validate_dora_roi with repairHint.minimalValidExample must pass DORA-03, DORA-07, DORA-09..12, and DORA-15
     const exRes = await callValidate(sc.repairHint.minimalValidExample);
-    const exErrorIds = exRes.result.structuredContent.errors.map(
-      (e: any) => e.id,
-    );
-    for (const rule of [
-      "DORA-03",
-      "DORA-07",
-      "DORA-09",
-      "DORA-10",
-      "DORA-11",
-      "DORA-12",
-      "DORA-15",
-    ]) {
-      expect(exErrorIds).not.toContain(rule);
-    }
+    expect(exRes.result.structuredContent.valid).toBe(true);
   });
 
   it("includes repairHint with minimalValidExample and Polar + Wise URLs on -32602 invalid arguments", async () => {
@@ -765,9 +772,8 @@ describe("MCP DORA-15 alias, wrapper, single-object, and stringified JSON normal
     });
   });
 
-  it("verifies incomplete contract rows even without service references", async () => {
+  it("verifies incomplete contract rows when service lines are supplied", async () => {
     const register = sample(0);
-    register.tables["b_02.02"] = [];
     register.tables["b_02.01"] = [{ contractRef: "A" }];
     const res = await callValidate({ register });
     expect(res.result.structuredContent.errors).toContainEqual(
@@ -815,5 +821,142 @@ it("keeps upgrade links without suggesting register repairs for plan and quota l
     expect(result._meta.upgrade.checkoutUrl).toBe(
       "https://cleardora.pistacks.com/checkout/pro",
     );
+  }
+});
+
+describe("MCP contract and service line inputs", () => {
+  it("normalizes bounded row wrappers and intermediate service aliases", async () => {
+    const register = sample();
+    const contracts = register.tables["b_02.01"];
+    const lines = register.tables["b_02.02"];
+    register.tables["b_02.01"] = [];
+    register.tables["b_02.02"] = [];
+    for (const key of [
+      "serviceLines",
+      "service_lines",
+      "contractualServiceLines",
+      "ict_services",
+      "contractServices",
+      "b0202",
+      "B_02_02",
+    ]) {
+      const response = await callValidate({
+        payload: {
+          register,
+          ict_contracts: { items: JSON.stringify(contracts) },
+          [key]: JSON.stringify({ data: { records: lines } }),
+        },
+      });
+      expect(response.result.structuredContent.valid).toBe(true);
+    }
+  });
+
+  it("accepts explicit nested lines and rejects conflicting sources or references", async () => {
+    const register = sample();
+    const lines = register.tables["b_02.02"];
+    const contracts = register.tables["b_02.01"].map((row, i) => ({
+      ...row,
+      serviceLines: lines[i],
+    }));
+    register.tables["b_02.01"] = [];
+    register.tables["b_02.02"] = [];
+    expect(
+      (await callValidate({ register, contracts })).result.structuredContent
+        .valid,
+    ).toBe(true);
+    expect(
+      (await callValidate({ register, contracts, serviceLines: lines })).error
+        .code,
+    ).toBe(-32602);
+    contracts[0].serviceLines = lines[1];
+    expect((await callValidate({ register, contracts })).error.code).toBe(
+      -32602,
+    );
+  });
+
+  it("rejects sibling, prototype, conflicting, and oversized service inputs", async () => {
+    const register = sample();
+    const serviceLines = register.tables["b_02.02"];
+    register.tables["b_02.02"] = [];
+    for (const args of [
+      { register, data: { serviceLines } },
+      {
+        register,
+        serviceLines: JSON.parse(
+          '{"__proto__":{"serviceCode":"S01"},"constructor":{"prototype":{"polluted":true}}}',
+        ),
+      },
+      { register, serviceLines, ictServices: serviceLines },
+      {
+        register,
+        serviceLines: {
+          rows: { items: { records: { data: { rows: serviceLines } } } },
+        },
+      },
+      { register, serviceLines: { rows: Array(10001).fill({}) } },
+    ])
+      expect((await callValidate(args)).error.code).toBe(-32602);
+    expect(({} as any).polluted).toBeUndefined();
+  });
+
+  it("returns a replayable DORA-16 repair and still verifies malformed single lines", async () => {
+    const register = sample();
+    register.tables["b_02.02"] = [];
+    const { error } = await callValidate({ register });
+    expect(error.code).toBe(-32602);
+    const hint = error.data.repairHint;
+    expect(hint.failingRules).toEqual(["DORA-16"]);
+    expect(hint.summary).toContain("b_02.02");
+    expect(hint.summary).toContain("contractRef");
+    expect(hint.upgrade).toMatchObject({
+      plan: "ClearDORA Pro ($149/mo)",
+      polarCheckoutUrl: "https://cleardora.pistacks.com/checkout/pro",
+      wiseInvoiceUrl:
+        "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
+    });
+    const example = hint.minimalValidExample;
+    const [line] = example.register.tables["b_02.02"];
+    expect((await callValidate(example)).result.structuredContent.passed).toBe(
+      30,
+    );
+    example.register.tables["b_02.02"] = [];
+    const args = { ...example, service_lines: line };
+    expect((await callValidate(args)).result.structuredContent.valid).toBe(
+      true,
+    );
+    line.contractRef = "unknown";
+    const result = (await callValidate(args)).result.structuredContent;
+    expect(result.valid).toBe(false);
+    expect(result.repairHint.failingRules).toContain("DORA-16");
+  });
+});
+
+it("shares the four-layer limit across JSON and arrangement wrappers", async () => {
+  for (const id of ["b_02.01", "b_02.02"]) {
+    const register = sample();
+    let rows: unknown = register.tables[id];
+    for (let i = 0; i < 4; i++) rows = JSON.stringify(rows);
+    const validate = (value: unknown) =>
+      callValidate({
+        register: { ...register, tables: { ...register.tables, [id]: value } },
+      });
+    expect((await validate(rows)).result.structuredContent.valid).toBe(true);
+    expect((await validate(JSON.stringify(rows))).error.code).toBe(-32602);
+    expect((await validate({ items: rows })).error.code).toBe(-32602);
+  }
+});
+
+it("keeps the DORA-16 hint for empty nested service rows on both tools", async () => {
+  const register = sample();
+  register.tables["b_02.02"] = [];
+  const [first] = register.tables["b_02.01"];
+  Object.assign(first, { serviceLines: [{}, { serviceCode: " " }] });
+  for (const name of ["validate_dora_roi", "compile_dora_xbrl_csv"]) {
+    const { error } = await rpc("tools/call", {
+      name,
+      arguments: { register },
+    });
+    expect(error.code).toBe(-32602);
+    expect(error.data.repairHint.failingRules).toEqual(["DORA-16"]);
   }
 });

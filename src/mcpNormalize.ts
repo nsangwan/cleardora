@@ -16,13 +16,30 @@ const WRAPPER_KEYS = [
   "register_of_information",
 ] as const;
 const CONTRACT_TABLE_ALIASES = new Set([
+  "contract",
+  "ictcontract",
+  "ictcontractualarrangements",
   "contracts",
   "ictcontracts",
-  "ict_contracts",
   "contractualarrangements",
-  "contractual_arrangements",
+  "contractualarrangement",
   "arrangements",
 ]);
+const SERVICE_TABLE_ALIASES = new Set([
+  "serviceline",
+  "servicelines",
+  "contractservices",
+  "contractservicelines",
+  "contractualservices",
+  "contractualservicelines",
+  "ictservices",
+  "ictservicelines",
+  "contractualarrangementsspecific",
+  "services",
+]);
+function isArrangementTable(id: string) {
+  return id === "b_02.01" || id === "b_02.02";
+}
 const PARAM_CONTAINER_KEYS = [
   "parameters",
   "params",
@@ -107,10 +124,45 @@ export function canonicalTableId(
       return { id: candidate, priority: 2 };
     }
   }
-  if (CONTRACT_TABLE_ALIASES.has(lower)) {
+  const alias = lower.replace(/[_ -]/g, "");
+  if (CONTRACT_TABLE_ALIASES.has(alias)) {
     return { id: "b_02.01", priority: 1 };
   }
+  if (SERVICE_TABLE_ALIASES.has(alias)) return { id: "b_02.02", priority: 1 };
   return null;
+}
+
+// Only unwrap explicit containers. A mixed row/container must never lose fields.
+function arrangementRows(value: unknown): unknown {
+  let rows = value;
+  for (let depth = 0; ; depth++) {
+    if (typeof rows === "string") {
+      if (depth >= MAX_UNWRAP_DEPTH) return INVALID_ROW;
+      const decoded = unwrapJson(rows, 1);
+      if (decoded === rows) return rows;
+      rows = decoded;
+      continue;
+    }
+    if (!isPlainObject(rows)) return rows ?? [];
+    if (exceedsKeyCap(rows)) return INVALID_ROW;
+    const keys = Object.keys(rows);
+    const wrapper = keys.find((key) =>
+      ["rows", "items", "records", "data"].includes(key),
+    );
+    if (!wrapper) return keys.length ? [rows] : [];
+    if (depth >= MAX_UNWRAP_DEPTH || keys.length !== 1) return INVALID_ROW;
+    rows = getOwn(rows, wrapper);
+  }
+}
+
+function hasRowData(id: string, row: unknown): boolean {
+  return (
+    isPlainObject(row) &&
+    schemas[id].columns.some(({ field }) => {
+      const value = getOwn(row, field);
+      return typeof value === "string" && value.trim() !== "";
+    })
+  );
 }
 
 function isEmptyTableValue(value: unknown): boolean {
@@ -150,7 +202,7 @@ function hasRegisterTables(obj: Record<string, unknown>): boolean {
     return true;
   for (const key of Object.keys(obj)) {
     const match = canonicalTableId(key);
-    if (match && match.id !== "b_02.01") return true;
+    if (match && !isArrangementTable(match.id)) return true;
   }
   return false;
 }
@@ -412,13 +464,17 @@ export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {
   const collectTables = (
     src: Record<string, unknown>,
     onlyFillEmpty: boolean,
-    contractsOnly = false,
+    arrangementsOnly = false,
   ): boolean => {
     if (exceedsKeyCap(src)) return false;
     for (const key of Object.keys(src)) {
       const match = canonicalTableId(key);
-      if (!match || (contractsOnly && match.id !== "b_02.01")) continue;
-      const rawVal = src[key];
+      if (!match || (arrangementsOnly && !isArrangementTable(match.id)))
+        continue;
+      const rawVal = isArrangementTable(match.id)
+        ? arrangementRows(src[key])
+        : src[key];
+      if (rawVal === INVALID_ROW) return false;
       const existing = tablesByCanonical.get(match.id);
       if (!existing) {
         tablesByCanonical.set(match.id, {
@@ -429,8 +485,9 @@ export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {
       }
       const existingEmpty = isEmptyTableValue(existing.value);
       const nextEmpty = isEmptyTableValue(rawVal);
-      // Never hide a supplied contract set behind another alias.
-      if (match.id === "b_02.01" && !existingEmpty && !nextEmpty) return false;
+      // Never hide a supplied contract or service set behind another alias.
+      if (isArrangementTable(match.id) && !existingEmpty && !nextEmpty)
+        return false;
       if (onlyFillEmpty) {
         if (existingEmpty && !nextEmpty) {
           tablesByCanonical.set(match.id, {
@@ -469,16 +526,21 @@ export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {
   }
 
   const tables: Record<string, unknown> = {};
+  const nestedLines: unknown[] = [];
   for (const id of ids) {
     const entry = tablesByCanonical.get(id);
+    if (id === "b_02.02" && nestedLines.length) {
+      if (entry && !isEmptyTableValue(entry.value)) return null;
+      tables[id] = nestedLines;
+      continue;
+    }
     if (!entry) {
       tables[id] = [];
       continue;
     }
-    let rawRows = unwrapJson(entry.value, MAX_UNWRAP_DEPTH);
-    if (id === "b_02.01" && isPlainObject(rawRows)) {
-      rawRows = [rawRows];
-    }
+    const rawRows = isArrangementTable(id)
+      ? entry.value
+      : unwrapJson(entry.value);
     if (!Array.isArray(rawRows)) {
       // Preserve invalid non-array table so normalize() rejects it cleanly
       tables[id] = rawRows;
@@ -489,6 +551,34 @@ export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {
     for (const r of rawRows) {
       const normalized = normalizeRow(id, r);
       if (normalized === INVALID_ROW) return null;
+      if (isArrangementTable(id) && !isPlainObject(normalized)) return null;
+      if (id === "b_02.01" && isPlainObject(normalized)) {
+        let found = false;
+        for (const key of Object.keys(normalized)) {
+          if (canonicalTableId(key)?.id !== "b_02.02") continue;
+          const lines = arrangementRows(normalized[key]);
+          delete normalized[key];
+          if (
+            !Array.isArray(lines) ||
+            nestedLines.length + lines.length > MAX_ROWS_PER_TABLE
+          )
+            return null;
+          if (!lines.length) continue;
+          if (found) return null;
+          found = true;
+          for (const line of lines) {
+            const row = normalizeRow("b_02.02", line);
+            if (
+              !isPlainObject(row) ||
+              (hasRowData("b_02.02", row) &&
+                getOwn(row, "contractRef") !==
+                  getOwn(normalized, "contractRef"))
+            )
+              return null;
+            nestedLines.push(row);
+          }
+        }
+      }
       normalizedRows.push(normalized);
     }
     tables[id] = normalizedRows;
@@ -553,21 +643,15 @@ export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {
     (!baseCurrency && !b0102.some((row) => isPlainObject(row) && row.currency))
   )
     missingRules.push({ id: "DORA-03" });
-  const contracts = tables["b_02.01"];
-  // Service references cannot substitute for contracts. Leave incomplete
-  // but populated contract rows to the verifier, including duplicate checks.
-  if (
-    !Array.isArray(contracts) ||
-    !contracts.some(
-      (row) =>
-        isPlainObject(row) &&
-        schemas["b_02.01"].columns.some(({ field }) => {
-          const value = getOwn(row, field);
-          return typeof value === "string" && value.trim() !== "";
-        }),
-    )
-  )
-    missingRules.push({ id: "DORA-15" });
+  // Count only supplied EBA fields. Partial rows still face the full verifier.
+  for (const [id, rule] of [
+    ["b_02.01", "DORA-15"],
+    ["b_02.02", "DORA-16"],
+  ]) {
+    const rows = tables[id];
+    if (!Array.isArray(rows) || !rows.some((row) => hasRowData(id, row)))
+      missingRules.push({ id: rule });
+  }
 
   return {
     missingRules,

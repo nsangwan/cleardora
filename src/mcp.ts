@@ -1,3 +1,4 @@
+import { sample } from "./samples";
 import registry from "../server.json";
 import {
   PRICING_URL,
@@ -47,53 +48,13 @@ const tableDescriptions: Record<string, string> = {
   "b_99.01":
     "Definitions of entity-internal codes and terms used across the register (code, description, definition3..definition19). Supply [] if none. Primary key: code.",
 };
-const MINIMAL_VALID_REGISTER_EXAMPLE = {
-  register: {
-    parameters: {
-      entityID: "rs:990000DORATEST000133.IND",
-      refPeriod: "2026-12-31",
-      baseCurrency: "iso4217:EUR",
-      decimalsMonetary: "0",
-      decimalsInteger: "0",
-    },
-    tables: {
-      "b_01.01": [
-        {
-          entityLei: "990000DORATEST000133",
-          name: "Example Financial Entity",
-          country: "eba_GA:DE",
-          entityType: "eba_CT:x12",
-          nca: "BaFin",
-          refPeriod: "2026-12-31",
-        },
-      ],
-      "b_01.02": [
-        {
-          entityLei: "990000DORATEST000133",
-          name: "Example Financial Entity",
-          country: "eba_GA:DE",
-          entityType: "eba_CT:x12",
-          hierarchy: "eba_RP:x210",
-          parentLei: "",
-          lastUpdate: "2026-12-31",
-          inclusionDate: "2025-01-17",
-          deletionDate: "",
-          currency: "eba_CU:EUR",
-          totalAssets: "50000000",
-        },
-      ],
-      "b_02.01": [
-        {
-          contractRef: "ICT-2026-001",
-          arrangementType: "eba_CO:x1",
-          overarchingRef: "",
-          currency: "eba_CU:EUR",
-          annualExpense: "120000",
-        },
-      ],
-    },
-  },
-};
+// The first contract in the sample has a complete, self-contained set of linked rows.
+function minimalExample() {
+  const register = sample();
+  for (const rows of Object.values(register.tables)) rows.splice(1);
+  return { register };
+}
+const MINIMAL_VALID_REGISTER_EXAMPLE = minimalExample();
 
 const register = {
   type: "object",
@@ -260,17 +221,23 @@ function buildRepairHint(
   } else if (toolIndex === 3) {
     summary =
       'Supply one of the 15 EBA DORA 4.0 template IDs in { template: "b_02.01" }.';
-  } else if (hasDora15 || !failingRules.length) {
-    summary =
-      'Supply at least one ICT contractual arrangement in register.tables["b_02.01"] (aliases accepted: contracts, ictContracts, ict_contracts, contractualArrangements, b_02_01, B_02.01, b0201; single object or array) with contractRef, arrangementType (eba_CO:x1–x3), currency (eba_CU:EUR), and annualExpense.';
   } else {
-    summary = `Fix failing DORA rules (${failingRules.join(", ")}) in register.tables and re-run validate_dora_roi. Fetch ${SAMPLE_URL} for a complete 30/30 passing register.`;
-  }
-
-  if (hasDora03 || (toolIndex < 2 && !failingRules.length)) {
+    const hints = [];
+    if (hasDora03 || !failingRules.length)
+      hints.push(
+        "Match parameters.entityID (rs:<LEI>.IND or .CON) to b_01.01[0].entityLei and refPeriod to the reporting date. Set baseCurrency and decimalsMonetary.",
+      );
+    if (hasDora15 || !failingRules.length)
+      hints.push(
+        "Supply register.tables[b_02.01] (contracts or ict_contracts) with contractRef, arrangementType (eba_CO:x1–x3), currency and annualExpense.",
+      );
+    if (failingRules.includes("DORA-16") || !failingRules.length)
+      hints.push(
+        "Supply register.tables[b_02.02] (serviceLines) with matching contractRef, entityLei, providerId, idType, functionId, serviceCode (eba_TA:S01–S19) and startDate.",
+      );
     summary =
-      'Supply populated register.tables rows. Match register.parameters.entityID to b_01.01[0].entityLei as rs:<20-char LEI>.IND or .CON (use .CON for multiple entities in b_01.02). Match refPeriod to b_01.01[0].refPeriod (YYYY-MM-DD). Set baseCurrency to your ISO 4217 currency (e.g. iso4217:EUR) and decimalsMonetary to "0".' +
-      (hasDora15 || !failingRules.length ? " " + summary : "");
+      hints.join(" ") ||
+      `Fix failing DORA rules (${failingRules.join(", ")}) in register.tables and re-run validate_dora_roi. Fetch ${SAMPLE_URL} for a complete 30/30 passing register.`;
   }
 
   const minimalValidExample =
