@@ -469,7 +469,13 @@ it("counts only activated checkout navigations and suppresses rapid repeats", as
   expect(await redirect({ ...direct, "sec-fetch-site": "none" })).toBeNull();
   await redirect({});
   await redirect(navigation, "/checkout/pro", "HEAD");
-  await redirect(navigation, "/checkout/unknown");
+  const unknown = await worker.fetch(
+    new Request(new URL("/checkout/unknown", url), { headers: navigation }),
+    env,
+    createExecutionContext(),
+  );
+  expect(unknown.status).toBe(404);
+  expect(unknown.headers.has("location")).toBe(false);
   await redirect(navigation, "/checkout/pro?internal=1");
   for (const extra of [
     { "user-agent": "Mozilla/5.0 (ExampleBot)" },
@@ -592,8 +598,9 @@ it("counts only normalized calls and includes upgrade metadata inside JSON-RPC r
   ]) {
     expect(Object.keys(result).sort()).toEqual(["id", "jsonrpc", "result"]);
     expect(result.result._meta.upgrade).toMatchObject({
-      monthlyUsd: 149,
-      polarCheckoutUrl: "https://cleardora.pistacks.com/checkout/pro",
+      oneTimeUsd: 199,
+      advisorPassUrl: "https://cleardora.pistacks.com/checkout/advisor-pass",
+      polarCheckoutUrl: "https://cleardora.pistacks.com/checkout/filing-pass",
       wiseIntakeUrl: "https://cleardora.pistacks.com/api/v1/lead",
       limits: {
         free: { monthlyMcpCalls: 100 },
@@ -655,7 +662,7 @@ it("distinguishes sample replays, failed runs and successful own registers with 
   const result = await (await request("/api/validate", own)).json<any>();
   expect(result.valid).toBe(true);
   expect(result.proUpgrade.url).toBe(
-    "https://cleardora.pistacks.com/checkout/pro",
+    "https://cleardora.pistacks.com/checkout/filing-pass",
   );
   expect(
     spy.mock.calls
@@ -664,3 +671,181 @@ it("distinguishes sample replays, failed runs and successful own registers with 
       .map((e) => e.stage),
   ).toEqual(["sample_run", "real_run", "real_run", "own_data_success"]);
 });
+
+const passEnv = {
+  ...env,
+  POLAR_WEBHOOK_SECRET: bindings.POLAR_WEBHOOK_SECRET,
+  POLAR_PASS_199_PRODUCT_ID: "single",
+  POLAR_ADVISOR_499_PRODUCT_ID: "group",
+  POLAR_PASS_199_URL: "https://buy.polar.sh/test-single",
+  POLAR_ADVISOR_499_URL: "https://buy.polar.sh/test-group",
+};
+it.each([
+  ["single", 1],
+  ["group", 10],
+] as const)(
+  "checks %s grants, paid orders, LEI allocation, refunds and retries",
+  async (product_id, limit) => {
+    const id = crypto.randomUUID(),
+      license = crypto.randomUUID();
+    const created_at = new Date().toISOString();
+    const grant = {
+      id: crypto.randomUUID(),
+      order_id: id,
+      benefit_id: "pass-benefit",
+      is_granted: true,
+      is_revoked: false,
+      properties: { license_key_id: license },
+    };
+    const order = {
+      id,
+      product_id,
+      created_at,
+      paid: true,
+      status: "paid",
+      total_amount: limit === 1 ? 19900 : 49900,
+    };
+    const deliver = async (
+      type: string,
+      data: object,
+      timestamp = created_at,
+    ) => {
+      expect(
+        (
+          await polarWebhook(
+            signed(JSON.stringify({ type, data, timestamp })),
+            passEnv,
+          )
+        ).status,
+      ).toBe(200);
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          id: license,
+          organization_id: env.POLAR_ORGANIZATION_ID,
+          benefit_id: grant.benefit_id,
+          status: "granted",
+        }),
+      ),
+    );
+    const access = async () =>
+      (await request("/api/license", {}, "key", passEnv)).json<any>();
+    const build = async (i: number) =>
+      (await request("/api/compile", sample(i), "key", passEnv)).status;
+    await deliver("benefit_grant.created", grant);
+    await deliver("order.created", {
+      ...order,
+      status: "pending",
+      paid: false,
+    });
+    expect(await access()).toEqual({ pro: false });
+    await deliver(limit === 1 ? "order.paid" : "order.created", order);
+    expect(await access()).toMatchObject({ pro: true, leiLimit: limit });
+    expect(await build(1)).toBe(limit === 1 ? 402 : 200);
+    const edited = sample();
+    edited.tables["b_01.01"][0].name = "Edited sample";
+    const demo = await request("/api/compile", edited, "key", passEnv);
+    expect(await demo.json<any>()).toMatchObject({ demo: true });
+    const own = JSON.parse(
+      JSON.stringify(sample()).replaceAll(
+        "990000DORATEST000133",
+        "5493001KJTIIGC8Y1R12",
+      ),
+    );
+    for (let i = 0; i < 2; i++)
+      expect((await request("/api/compile", own, "key", passEnv)).status).toBe(
+        200,
+      );
+    const mixed = sample(1);
+    const first = mixed.tables["b_01.01"][0].entityLei;
+    const partial = JSON.parse(
+      JSON.stringify(mixed).replaceAll(first, "5493001KJTIIGC8Y1R12"),
+    );
+    expect(
+      (await request("/api/compile", partial, "key", passEnv)).status,
+    ).toBe(422);
+    const response = await request(
+      "/mcp",
+      {
+        id: 1,
+        jsonrpc: "2.0",
+        method: "tools/call",
+        params: {
+          name: "compile_dora_xbrl_csv",
+          arguments: { register: sample(1) },
+        },
+      },
+      "key",
+      passEnv,
+    );
+    expect((await response.json<any>()).result.isError).toBe(limit === 1);
+    await deliver("order.refunded", { ...order, status: "refunded" });
+    await deliver("order.paid", order);
+    await deliver("benefit_grant.updated", { ...grant, product_id });
+    expect(await access()).toEqual({ pro: false });
+    expect(await build(0)).toBe(402);
+  },
+);
+it.each([1, 10] as const)(
+  "reserves at most %i distinct LEIs across concurrent exports and enforces expiry",
+  async (limit) => {
+    const db = env.DORA_DO.getByName("order:" + crypto.randomUUID());
+    const now = BigInt(Date.now()) * 1000000n;
+    await db.recordOrder("order", String(now), false, limit);
+    const results = await Promise.all(
+      Array.from({ length: limit + 1 }, (_, i) =>
+        db.passAccess([hash(String(i))]),
+      ),
+    );
+    expect(results.filter(Boolean)).toHaveLength(limit);
+    const expired = env.DORA_DO.getByName("order:" + crypto.randomUUID());
+    await expired.recordOrder(
+      "old",
+      String(now - 367n * 86400000000000n),
+      false,
+      limit,
+    );
+    expect(await expired.passAccess()).toBe(false);
+  },
+);
+it.each(["filing-pass", "advisor-pass"])(
+  "tracks activated %s only once and strips referrers",
+  async (name) => {
+    const get = (headers: Record<string, string>) =>
+      worker.fetch(
+        new Request(new URL("/checkout/" + name, url), { headers }),
+        passEnv,
+        createExecutionContext(),
+      );
+    const meta = {
+      "sec-fetch-site": "same-origin",
+      "sec-fetch-user": "?1",
+      "sec-fetch-dest": "document",
+      "sec-fetch-mode": "navigate",
+      "user-agent": "Mozilla/5.0 (Test)",
+    };
+    expect((await get({})).headers.has("set-cookie")).toBe(false);
+    const res = await get(meta);
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe(
+      name === "filing-pass"
+        ? passEnv.POLAR_PASS_199_URL
+        : passEnv.POLAR_ADVISOR_499_URL,
+    );
+    for (const prefix of ["/checkout/", "/api/checkout/"]) {
+      const alias = await request(prefix + name + "/", undefined, "", passEnv);
+      expect(alias.headers.get("location")).toBe(res.headers.get("location"));
+    }
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(res.headers.get("set-cookie")).toContain(
+      "__Host-cd_checkout=1; Max-Age=30",
+    );
+    expect(
+      (await get({ ...meta, cookie: "__Host-cd_checkout=1" })).headers.has(
+        "set-cookie",
+      ),
+    ).toBe(false);
+  },
+);

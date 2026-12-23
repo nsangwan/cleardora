@@ -568,3 +568,90 @@ footer a {
 .price-feedback input {
   display: block;
 }
+.hero p {
+  max-width: 685px;
+}
+.hero strong {
+  color: #142b42;
+  font-weight: 600;
+}
+.jump {
+  display: inline-block;
+  margin: 12px 0 16px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.pass-links {
+  display: flex;
+  align-items: center;
+  gap: 12px 24px;
+  flex-wrap: wrap;
+}
+.primary-pass,
+.advisor-pass {
+  display: inline-block;
+  padding: 12px 18px;
+  border-radius: 8px;
+  font-weight: 650;
+}
+.primary-pass {
+  background: #006b60;
+  color: white;
+}
+.advisor-pass {
+  border: 1px solid #006b60;
+}
+.terms,
+.amount span {
+  font-size: 14px;
+  font-weight: 400;
+  color: #51657a;
+}
+.terms {
+  margin-top: 12px;
+}
+.plans {
+  align-items: stretch;
+}
+.plans h2 {
+  margin: 6px 0;
+  font-size: 26px;
+}
+.amount {
+  font-size: 32px;
+  font-weight: 700;
+}
+.featured {
+  border-color: #007667;
+}
+.featured .price-feedback {
+  margin-bottom: 0;
+}
+#drop {
+  scroll-margin-top: 80px;
+}
+@media (max-width: 760px) {
+  .pass-links {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .hero p {
+    font-size: 16px;
+  }
+  .terms {
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 760px) {
+  main:has(.examples) {
+    display: flex;
+    flex-direction: column;
+  }
+  main:has(.examples) > * {
+    min-width: 0;
+  }
+  main:has(.examples) > :is(.hero, .exit, .banner-success, .workbench) {
+    order: -1;
+  }
+}

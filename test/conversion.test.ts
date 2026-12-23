@@ -46,7 +46,8 @@ describe("GET /api/v1/config", () => {
       "https://cleardora.pistacks.com/checkout/pro",
     );
     expect(data.currencies).toEqual(["EUR", "GBP", "USD", "CAD"]);
-    expect(data.billing).toEqual({
+    expect(data.billing).toMatchObject({
+      passes: { oneTimeUsd: 199, advisor: { oneTimeUsd: 499 } },
       monthlyUsd: 149,
       currencies: ["EUR", "GBP", "USD", "CAD"],
       wiseInvoiceAvailable: true,
@@ -415,7 +416,7 @@ describe("Conversion UI markers", () => {
       expect(res.status).toBe(200);
       const html = await res.text();
       expect(html).toContain('id="checkout-success-banner"');
-      expect(html).toContain("Activate ClearDORA Pro");
+      expect(html).toContain("Activate your ClearDORA license");
       expect(html).toContain('id="checkout-success-dismiss"');
       expect(html).toContain('id="wise-invoice-panel"');
       expect(html).toContain('id="wise-invoice-form"');

@@ -4,7 +4,8 @@ import {
   PRICING_URL,
   WISE_INVOICE_URL,
   proUpgrade,
-  CHECKOUT_URL,
+  FILING_URL,
+  passes,
 } from "./upgrade";
 import { ids, schemas } from "./templates";
 import { validateLei } from "./lei";
@@ -256,8 +257,8 @@ function buildRepairHint(
       ? {}
       : {
           upgrade: {
-            plan: "ClearDORA Pro ($149/mo)",
-            polarCheckoutUrl: CHECKOUT_URL,
+            ...passes,
+            polarCheckoutUrl: FILING_URL,
             wiseInvoiceUrl: WISE_INVOICE_URL,
             pricingUrl: PRICING_URL,
           },
@@ -267,20 +268,17 @@ function buildRepairHint(
 
 export const mcpMetadata = {
   upgrade: {
-    plan: "ClearDORA Pro",
-    monthlyUsd: 149,
+    ...passes,
     pricingUrl: PRICING_URL,
-    polarCheckoutUrl: CHECKOUT_URL,
-    checkoutUrl: CHECKOUT_URL,
+    polarCheckoutUrl: FILING_URL,
+    checkoutUrl: FILING_URL,
     wiseInvoiceUrl: WISE_INVOICE_URL,
     wiseIntakeUrl: new URL("/api/v1/lead", PRICING_URL).href,
     limits: {
       free: {
         monthlyMcpCalls: 100,
-        monthlyExports: 2,
+        monthlyExports: 0,
         monthlyAi: 2,
-        entities: 1,
-        contracts: 10,
       },
       pro: {
         monthlyMcpCalls: 10000,
@@ -294,7 +292,7 @@ export const mcpMetadata = {
 export async function mcp(
   body: any,
   access: boolean | (() => Promise<boolean>),
-  quota: () => Promise<boolean>,
+  quota: (registerTool: boolean) => Promise<boolean>,
   run: (input: any, compile: boolean) => Promise<any>,
   onCall?: (lei?: string, check?: ReturnType<typeof validateLei>) => void,
 ) {
@@ -370,7 +368,7 @@ export async function mcp(
   }
   let data;
   try {
-    const allowed = await quota();
+    const allowed = await quota(i < 2);
     data = !allowed
       ? { error: "Monthly MCP quota reached.", status: 429 }
       : i === 3

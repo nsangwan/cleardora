@@ -7,10 +7,19 @@ import {
 
 const INTENT_MAX_BYTES = 4 * 1024;
 const LEAD_MAX_BYTES = 16 * 1024;
-const ALLOWED_PLANS = ["pro", "advisory", "team", "enterprise"] as const;
+const ALLOWED_PLANS = [
+  "filing",
+  "group",
+  "pro",
+  "advisory",
+  "team",
+  "enterprise",
+] as const;
 type LeadPlan = (typeof ALLOWED_PLANS)[number];
 
 const PLAN_LABELS: Record<LeadPlan, string> = {
+  filing: "2027 Filing Pass ($199 once)",
+  group: "Advisor / Group ($499 once)",
   pro: "ClearDORA Pro ($149/mo)",
   advisory: "ClearDORA Multi-entity Advisory",
   team: "ClearDORA Team",
@@ -139,7 +148,7 @@ function conversionJson(body: unknown, status = 200): Response {
 
 export function handleConfigRequest(
   request: Request,
-  env: { POLAR_CHECKOUT_URL?: string },
+  env: Parameters<typeof getPublicConfig>[0],
 ): Response {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return conversionJson(

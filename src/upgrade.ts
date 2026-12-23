@@ -1,6 +1,24 @@
 import { ids } from "./templates";
 
 export const CHECKOUT_URL = "https://cleardora.pistacks.com/checkout/pro";
+export const FILING_URL = "https://cleardora.pistacks.com/checkout/filing-pass";
+export const ADVISOR_URL =
+  "https://cleardora.pistacks.com/checkout/advisor-pass";
+export const passes = {
+  plan: "2027 Filing Pass ($199 once)",
+  filingPassUrl: FILING_URL,
+  advisorPassUrl: ADVISOR_URL,
+  oneTimeUsd: 199,
+  leiLimit: 1,
+  advisor: {
+    plan: "Advisor / Group",
+    oneTimeUsd: 499,
+    leiLimit: 10,
+    url: ADVISOR_URL,
+  },
+  months: 12,
+  autoRenew: false,
+};
 export const PRICING_URL = "https://cleardora.pistacks.com/pricing";
 export const WISE_INVOICE_URL =
   "https://cleardora.pistacks.com/pricing#wise-invoice-panel";
@@ -29,18 +47,26 @@ export function validatePolarCheckoutUrl(value: unknown): string | null {
   }
 }
 
-export function getPublicConfig(env: { POLAR_CHECKOUT_URL?: string }) {
+export function getPublicConfig(env: {
+  POLAR_CHECKOUT_URL?: string;
+  POLAR_PASS_199_URL?: string;
+}) {
   const proCheckoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL)
     ? CHECKOUT_URL
     : null;
   return {
     ok: true as const,
-    polarCheckoutUrl: proCheckoutUrl,
+    polarCheckoutUrl: validatePolarCheckoutUrl(env.POLAR_PASS_199_URL)
+      ? FILING_URL
+      : proCheckoutUrl,
     checkout: {
       pro: CHECKOUT_URL,
+      filingPass: FILING_URL,
+      advisorPass: ADVISOR_URL,
     },
     currencies: [...BILLING_CURRENCIES],
     billing: {
+      passes,
       monthlyUsd: 149,
       currencies: [...BILLING_CURRENCIES],
       wiseInvoiceAvailable: true,
@@ -50,12 +76,12 @@ export function getPublicConfig(env: { POLAR_CHECKOUT_URL?: string }) {
 
 export function proUpgrade(errorCount: number, templateCount = ids.length) {
   return {
-    plan: "ClearDORA Pro ($149/mo)",
-    url: CHECKOUT_URL,
+    ...passes,
+    url: FILING_URL,
     wiseInvoiceUrl: WISE_INVOICE_URL,
     errorCount,
     templateCount,
     benefits:
-      "Pro includes unlimited 15-template xBRL-CSV ZIP builds, multi-entity consolidation and zero-login /supplier/:token ICT vendor portals.",
+      "Unlimited EBA 4.0 validation and xBRL-CSV ZIP exports for 12 months. No auto-renewal.",
   };
 }

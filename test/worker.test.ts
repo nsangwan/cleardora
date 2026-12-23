@@ -1,3 +1,5 @@
+import worker from "../src/index";
+import { createExecutionContext } from "cloudflare:test";
 import registry from "../server.json";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { env, exports } from "cloudflare:workers";
@@ -194,12 +196,23 @@ it("JSON extraction", async () =>
       ).json<any>()
     ).valid,
   ).toBe(true));
+const paidExport = (body: unknown) =>
+  worker.fetch(
+    new Request("https://unit.test/api/compile", {
+      method: "POST",
+      headers: { Authorization: "Bearer unit-key" },
+      body: JSON.stringify(body),
+    }),
+    { ...env, PRO_KEY: "unit-key" },
+    createExecutionContext(),
+  );
 it("export and download", async () => {
-  const result = await (
-    await call("/api/compile", sample(), { "cf-connecting-ip": "192.0.2.4" })
-  ).json<any>();
-  expect(result.proUpgrade).toMatchObject({
-    url: "https://cleardora.pistacks.com/checkout/pro",
+  const result = await (await paidExport(sample())).json<any>();
+  const denied = await call("/api/compile", sample());
+  expect(denied.status).toBe(402);
+  expect((await denied.json<any>()).proUpgrade).toMatchObject({
+    url: "https://cleardora.pistacks.com/checkout/filing-pass",
+    advisorPassUrl: "https://cleardora.pistacks.com/checkout/advisor-pass",
     templateCount: 15,
     errorCount: 0,
   });
@@ -327,7 +340,8 @@ for (const [i, t] of tools.entries())
     });
     const data = res.result.structuredContent;
     expect(data.proUpgrade).toBeTruthy();
-    expect([data.valid, data.base64, data.valid, data.columns][i]).toBeTruthy();
+    if (i === 1) expect(data.status).toBe(402);
+    expect([data.valid, data.valid, data.valid, data.columns][i]).toBeTruthy();
   });
 for (const path of [
   ...Object.keys(routes),
@@ -412,7 +426,7 @@ it("isolates LEI and rank issues and reports identical counts via REST and MCP",
     "DORA-22",
   ]);
   expect(result.proUpgrade).toMatchObject({
-    url: "https://cleardora.pistacks.com/checkout/pro",
+    url: "https://cleardora.pistacks.com/checkout/filing-pass",
     errorCount: 2,
     templateCount: 15,
   });
@@ -560,7 +574,7 @@ for (const method of ["GET", "HEAD"]) {
 it("serves static assets on the primary host", async () => {
   const response = await exports.default.fetch(primary + "/app.js");
   expect(response.status).toBe(200);
-  expect(await response.text()).toContain("/checkout/pro");
+  expect(await response.text()).toContain("filing-pass");
 });
 
 for (const origin of [primary, legacy]) {
@@ -634,7 +648,7 @@ it("serves GET, HEAD, and OPTIONS /.well-known/mcp/server-card.json with CORS an
   expect(card.pricing).toMatchObject({
     proPlan: "ClearDORA Pro ($149/mo)",
     pricingUrl: "https://cleardora.pistacks.com/pricing",
-    checkoutUrl: "https://cleardora.pistacks.com/checkout/pro",
+    checkoutUrl: "https://cleardora.pistacks.com/checkout/filing-pass",
     wiseInvoiceUrl: "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
   });
   expect(card.tools.map((t: any) => t.name)).toEqual(tools.map((t) => t.name));
@@ -646,17 +660,18 @@ it("surfaces MCP, server-card, Polar checkout, and Wise B2B upgrade URLs in /llm
   expect(body).toContain(
     "https://cleardora.pistacks.com/.well-known/mcp/server-card.json",
   );
-  expect(body).toContain("https://cleardora.pistacks.com/checkout/pro");
+  expect(body).toContain("https://cleardora.pistacks.com/checkout/filing-pass");
   expect(body).toContain(
     "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
   );
 });
 
 it("returns an inline-only ZIP for store: false", async () => {
-  const response = await call("/api/compile",
-    { register: sample(), store: false, publishBadge: true },
-    { "cf-connecting-ip": "192.0.2.53" },
-  );
+  const response = await paidExport({
+    register: sample(),
+    store: false,
+    publishBadge: true,
+  });
   expect(response.status).toBe(200);
   const result = await response.json<any>();
   expect(result.base64).toBeTruthy();

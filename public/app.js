@@ -18,7 +18,12 @@ document.addEventListener(
   (event) => {
     if (!isInternal()) return;
     const link = event.target?.closest?.("a[href]");
-    if (link && ["/checkout/pro", "/api/checkout/pro"].includes(link.pathname))
+    if (
+      link &&
+      /^\/(?:api\/)?checkout\/(?:pro|filing-pass|advisor-pass)$/.test(
+        link.pathname,
+      )
+    )
       link.search = "?internal=1";
   },
   true,
@@ -43,9 +48,6 @@ function hydrateConversionConfig() {
     .then((resp) => (resp && resp.ok ? resp.json() : null))
     .then((cfg) => {
       if (!cfg) return;
-      const checkoutUrl = cfg.checkout?.pro || cfg.polarCheckoutUrl;
-      if ($("upgrade") && typeof checkoutUrl === "string")
-        $("upgrade").href = checkoutUrl;
       const currencyEl = $("lead-currency");
       if (
         currencyEl &&
@@ -198,7 +200,7 @@ if ($("license"))
     sessionStorage.license = ev.target.querySelector("input").value.trim();
     try {
       if ((await api("license", {})).pro)
-        return notice("Pro active for this session.");
+        return notice("License active for this session.");
       delete sessionStorage.license;
       notice("License unavailable. Contact hello@pistacks.com for activation.");
     } catch (e) {
@@ -220,6 +222,7 @@ if ($("preset")) {
   }
   for (const id of ["upload", "paste", "vendor"])
     $(id + "Tab").onclick = () => tab(id);
+  if ($("jump")) $("jump").onclick = () => tab("upload");
   const examples = document.querySelectorAll("[data-example]");
   function highlight(value) {
     for (const button of examples)
@@ -310,10 +313,10 @@ if ($("preset")) {
     offer(
       r,
       r.error ||
-        (entities > 1 || contracts > 10
-          ? "Pro is required to export this register."
+        (entities > 1
+          ? "Use the Advisor / Group Pass for up to 10 reporting LEIs."
           : r.valid
-            ? "Preflight passed. Free includes two ZIP builds per month."
+            ? "Preflight passed. Choose a pass to export."
             : "Resolve the errors above before exporting."),
     );
     notice("");
@@ -431,6 +434,7 @@ if ($("preset")) {
       a.textContent = "Download ZIP again";
       $("download").replaceChildren(a, " · SHA-256 " + r.sha256);
       a.click();
+      if (r.demo) notice("Sample ZIP exported. No pass LEIs were reserved.");
     },
     () => sequence,
   );

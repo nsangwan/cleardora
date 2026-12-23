@@ -13,18 +13,29 @@ function billingKey(data: { subscription_id?: unknown; order_id?: unknown }) {
 export async function grantAllows(
   env: Env & { POLAR_WEBHOOK_SECRET?: string },
   id: unknown,
+  benefit: unknown,
 ) {
-  if (!validId(id)) return false;
+  if (!validId(id) || !validId(benefit)) return false;
+  const legacy = benefit === env.POLAR_BENEFIT_ID;
   const license = hash(id);
   const grant = await env.DORA_DO.getByName("license:" + license).linkedGrant();
   // Before endpoint setup, preserve online validation for existing customers.
   // Once enabled, incomplete or pending webhook writes cannot confer access.
-  if (!grant) return !env.POLAR_WEBHOOK_SECRET?.trim();
+  if (!grant) return legacy && !env.POLAR_WEBHOOK_SECRET?.trim();
   const state = await env.DORA_DO.getByName("polar:" + grant).entitlement(
     license,
   );
+  if (
+    !state.granted ||
+    (state.benefit ? state.benefit !== hash(benefit) : !legacy)
+  )
+    return false;
+  if (state.billing?.startsWith("order:")) {
+    const pass = await env.DORA_DO.getByName(state.billing).passAccess();
+    return pass && { ...pass, billing: state.billing };
+  }
   return (
-    state.granted &&
+    legacy &&
     (!state.billing || !(await env.DORA_DO.getByName(state.billing).refunded()))
   );
 }
@@ -157,7 +168,13 @@ function eventNanoseconds(timestamp: unknown): bigint | null {
 
 export async function polarWebhook(
   req: Request,
-  env: Pick<Env, "DORA_DO" | "POLAR_PRODUCT_ID"> & {
+  env: Pick<
+    Env,
+    | "DORA_DO"
+    | "POLAR_PRODUCT_ID"
+    | "POLAR_PASS_199_PRODUCT_ID"
+    | "POLAR_ADVISOR_499_PRODUCT_ID"
+  > & {
     POLAR_WEBHOOK_SECRET?: string;
     POLAR_BENEFIT_ID?: string;
   },
@@ -178,9 +195,21 @@ export async function polarWebhook(
   }
   if (typeof event?.type !== "string") return reply(400);
   const { data, timestamp } = event;
-  if (event.type === "order.paid" || event.type === "order.refunded") {
+  const product = data?.product_id ?? data?.product?.id;
+  const limit =
+    product && product === env.POLAR_PASS_199_PRODUCT_ID
+      ? 1
+      : product && product === env.POLAR_ADVISOR_499_PRODUCT_ID
+        ? 10
+        : undefined;
+  if (
+    event.type === "order.created" ||
+    event.type === "order.paid" ||
+    event.type === "order.refunded"
+  ) {
     if (!env.POLAR_PRODUCT_ID) return reply(503);
-    if (data?.product_id !== env.POLAR_PRODUCT_ID) return reply(200);
+    if (!product || (!limit && product !== env.POLAR_PRODUCT_ID))
+      return reply(200);
     const created = eventNanoseconds(data.created_at);
     if (!validId(data.id) || created === null) return reply(400);
     const refunded = event.type === "order.refunded";
@@ -192,12 +221,15 @@ export async function polarWebhook(
           !(data.total_amount > 0)
     )
       return reply(200);
-    const billing = billingKey({ ...data, order_id: data.id })!;
+    const billing = limit
+      ? "order:" + hash(data.id)
+      : billingKey({ ...data, order_id: data.id })!;
     try {
       await env.DORA_DO.getByName(billing).recordOrder(
         hash(data.id),
         created.toString(),
         refunded,
+        limit,
       );
       return reply(200);
     } catch {
@@ -205,11 +237,14 @@ export async function polarWebhook(
     }
   }
   if (!events.has(event.type)) return reply(200);
-  if (data?.product_id != null && data.product_id !== env.POLAR_PRODUCT_ID)
+  if (product != null && !limit && product !== env.POLAR_PRODUCT_ID)
     return reply(200);
   if (!env.POLAR_BENEFIT_ID) return reply(503);
   if (typeof data?.benefit_id !== "string") return reply(400);
-  if (data.benefit_id !== env.POLAR_BENEFIT_ID) return reply(200);
+  // Polar can omit product_id on grants. Only signed paid orders unlock passes.
+  const oneTime = validId(data.order_id) && !data.subscription_id;
+  if (limit && !oneTime) return reply(400);
+  if (!oneTime && data.benefit_id !== env.POLAR_BENEFIT_ID) return reply(200);
   const at = eventNanoseconds(timestamp);
   if (
     at === null ||
@@ -233,6 +268,7 @@ export async function polarWebhook(
       granted,
       license,
       billingKey(data),
+      hash(data.benefit_id),
     );
     if (license)
       await env.DORA_DO.getByName("license:" + license).linkLicense(

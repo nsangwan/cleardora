@@ -1,6 +1,7 @@
 {
   "name": "cleardora",
   "main": "src/index.ts",
+  "secrets": { "required": ["POLAR_PASS_199_PRODUCT_ID", "POLAR_PASS_199_URL", "POLAR_ADVISOR_499_PRODUCT_ID", "POLAR_ADVISOR_499_URL"] },
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "account_id": "ebab7ac149fc15a373ae1a6a7043f8c8",

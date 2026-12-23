@@ -45,15 +45,15 @@ it("leaves checkout counts to redirects and marks internal checkout links", asyn
   expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ stage: "pageview" });
 });
 
-it("offers Polar Pro and Wise B2B invoice in the result panel after verification and compilation", async () => {
+it("offers both passes and Wise B2B invoice in the result panel after verification and compilation", async () => {
   const html = await (
     await exports.default.fetch("https://cleardora.pistacks.com/")
   ).text();
   expect(html).toContain(
-    'href="https://cleardora.pistacks.com/checkout/pro" data-upgrade-cta="post_run_pro"',
+    'href="https://cleardora.pistacks.com/checkout/filing-pass" data-upgrade-cta="post_run_pro"',
   );
-  expect(html).toContain("Upgrade to Pro · $149/mo");
-  expect(html).toContain("multi-entity xBRL-CSV ZIPs for NCA filing");
+  expect(html).toContain("2027 Filing Pass · $199 once");
+  expect(html).toContain("Advisor / Group · $499 once");
   expect(html).toContain("API key");
   expect(html).toContain('id="checkout-success-banner"');
   expect(html).toContain('id="wise-invoice-form"');
@@ -88,15 +88,15 @@ it("offers Polar Pro and Wise B2B invoice in the result panel after verification
     errors: [],
     warnings: [],
     checks: [],
-    proUpgrade: { url: "https://cleardora.pistacks.com/checkout/pro" },
+    proUpgrade: { url: "https://cleardora.pistacks.com/checkout/filing-pass" },
   };
   vi.stubGlobal("fetch", async (path) =>
     Response.json(
       path.includes("/api/v1/config")
         ? {
             ok: true,
-            polarCheckoutUrl: "https://cleardora.pistacks.com/checkout/pro",
-            checkout: { pro: "https://cleardora.pistacks.com/checkout/pro" },
+            polarCheckoutUrl: "https://cleardora.pistacks.com/checkout/filing-pass",
+            checkout: { pro: "https://cleardora.pistacks.com/checkout/filing-pass" },
             currencies: ["EUR", "GBP", "USD", "CAD"],
           }
         : path.includes("sample")
@@ -110,7 +110,7 @@ it("offers Polar Pro and Wise B2B invoice in the result panel after verification
   expect(node("checkout-success-banner").hidden).toBe(false);
   await vi.waitFor(() => expect(node("offer").hidden).toBe(false));
   expect(node("upgrade").href).toBe(
-    "https://cleardora.pistacks.com/checkout/pro",
+    "https://cleardora.pistacks.com/checkout/filing-pass",
   );
   expect(node("upgrade").dataset.upgradeCta).toBe("post_run_pro");
   node("offer").hidden = true;

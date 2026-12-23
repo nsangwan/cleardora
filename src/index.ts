@@ -11,6 +11,9 @@ import { validateZip, decode, encodingIssue } from "./zip";
 import { ids, normalize, type Register, type Row } from "./templates";
 import {
   CHECKOUT_URL,
+  FILING_URL,
+  ADVISOR_URL,
+  passes,
   WISE_INVOICE_URL,
   proUpgrade,
   validatePolarCheckoutUrl,
@@ -79,7 +82,6 @@ async function licensed(env: Bindings, key: string) {
       body: JSON.stringify({
         key,
         organization_id: env.POLAR_ORGANIZATION_ID,
-        benefit_id: env.POLAR_BENEFIT_ID,
       }),
     },
   );
@@ -90,10 +92,9 @@ async function licensed(env: Bindings, key: string) {
   const p = await response.json<Row>();
   return (
     p.organization_id === env.POLAR_ORGANIZATION_ID &&
-    p.benefit_id === env.POLAR_BENEFIT_ID &&
     p.status === "granted" &&
     (!p.expires_at || Date.parse(p.expires_at) > Date.now()) &&
-    (await grantAllows(env, p.id))
+    (await grantAllows(env, p.id, p.benefit_id))
   );
 }
 async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
@@ -106,20 +107,29 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   if (path === "/api/webhooks/polar") return polarWebhook(req, env);
   if (/^\/(?:api\/)?checkout(?:\/|$)/.test(path)) {
     if (!get) return fail("GET required", 405);
-    const location = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL);
+    const route = path.replace(/^\/api\//, "/").replace(/\/+$/, "");
+    const targets: Record<string, string> = {
+      "/checkout/filing-pass": env.POLAR_PASS_199_URL,
+      "/checkout/advisor-pass": env.POLAR_ADVISOR_499_URL,
+      "/checkout/pro": env.POLAR_CHECKOUT_URL,
+    };
+    if (!Object.hasOwn(targets, route)) return fail("Unknown checkout", 404);
+    const location = validatePolarCheckoutUrl(targets[route]);
     if (!location && /application\/json/i.test(req.headers.get("accept") ?? ""))
       return json(
         { error: "Checkout unavailable", wiseInvoiceUrl: WISE_INVOICE_URL },
         503,
       );
     if (!location) return html(page("/pricing", live, true));
-    const headers = new Headers({ Location: location });
+    const headers = new Headers({
+      Location: location,
+      "Referrer-Policy": "no-referrer",
+    });
     // Require a user-activated browser navigation for telemetry only. Clients
     // without Fetch Metadata still get the same checkout redirect.
     const h = req.headers;
     if (
       req.method === "GET" &&
-      (path === "/checkout/pro" || path === "/api/checkout/pro") &&
       !synthetic(req) &&
       h.get("x-preview") !== "1" &&
       browserAgent(h.get("user-agent") ?? "") &&
@@ -147,7 +157,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         app,
         kind: "funnel",
         stage: "upgrade_click",
-        route: "/checkout/pro",
+        route,
       });
     }
     return new Response(null, { status: 307, headers });
@@ -225,8 +235,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           ...tools.map((t) => `- \`${t.name}\`: ${t.description}`),
           "",
           "## Pricing & Upgrade",
-          `- POST ${base}/api/v1/entitlement with Authorization: Bearer <Polar license key> to check your own Pro access.`,
+          `- POST ${base}/api/v1/entitlement with Authorization: Bearer <Polar license key> to check your access.`,
           `- [ClearDORA Pricing](${base}/pricing): ClearDORA Pro ($149/mo) for unlimited 15-template xBRL-CSV ZIP exports, multi-entity consolidation, and supplier portals`,
+          `- Free ZIP/CSV validation. Unlimited exports for 12 months, no auto-renewal: [2027 Filing Pass, $199 once for 1 LEI](${FILING_URL}) or [Advisor / Group, $499 once for up to 10 LEIs](${ADVISOR_URL})`,
           `- [Start Pro checkout](${CHECKOUT_URL})`,
           `- [Wise B2B Invoice](${base}/pricing#wise-invoice-panel): Request a Wise Business invoice in EUR, GBP, USD, or CAD (SEPA, Faster Payments, ACH, EFT) via POST ${base}/api/v1/lead`,
         ].join("\n"),
@@ -264,11 +275,13 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         },
         pricing: {
           freeTier:
-            "Free 30-rule DORA RoI validation, LEI checksum checks, template schema lookup, and single-entity exports (up to 10 contracts, 2/month).",
+            "Free 30-rule DORA RoI validation, LEI checksum checks, template schema lookup, and ZIP/CSV checks.",
+          ...passes,
           proPlan: "ClearDORA Pro ($149/mo)",
           pricingUrl: base + "/pricing",
-          checkoutUrl: CHECKOUT_URL,
-          checkoutRoute: CHECKOUT_URL,
+          checkoutUrl: FILING_URL,
+          checkoutRoute: FILING_URL,
+          proCheckoutUrl: CHECKOUT_URL,
           wiseInvoiceUrl: base + "/pricing#wise-invoice-panel",
         },
         tools,
@@ -429,6 +442,12 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     "/api/validate-zip",
   ].includes(path);
   let pro = false;
+  let pass: Exclude<Awaited<ReturnType<typeof licensed>>, boolean> | undefined;
+  async function authenticate() {
+    const access = await licensed(env, license);
+    if (typeof access === "object") pass = access;
+    return (pro = !!access);
+  }
   if (license && checking && env.INTENT_LIMIT) {
     const { success } = await env.INTENT_LIMIT.limit({
       key: "license:" + (req.headers.get("cf-connecting-ip") || "local"),
@@ -437,12 +456,19 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   }
   if (license && (checking || needsLicense)) {
     try {
-      pro = await licensed(env, license);
+      await authenticate();
     } catch {
       return fail("License verification unavailable", 503);
     }
   }
-  if (checking) return json({ pro });
+  if (checking)
+    return json({
+      pro,
+      ...(pass && {
+        leiLimit: pass.limit,
+        expiresAt: new Date(pass.expires).toISOString(),
+      }),
+    });
   function report<T extends ReturnType<typeof verify>>(
     result: T,
     register: Register,
@@ -535,23 +561,40 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   async function execute(register: Register, exportZip: boolean) {
     const result = report(verify(register), register);
     if (!exportZip || !result.valid) return result;
+    const leis = [
+      ...new Set(register.tables[ids[1]].map((row) => row.entityLei)),
+    ];
+    // Never use caller-supplied sample headers for billing. Mixed registers
+    // need correction before reserving any real LEIs.
+    const demo = leis.filter((lei) => lei.startsWith("990000DORATEST"));
+    if (pass && demo.length && demo.length !== leis.length)
+      return {
+        ...result,
+        status: 422,
+        error: "Replace all sample reporting LEIs before exporting.",
+      };
+    const billing = pass?.billing;
     if (
-      !pro &&
-      (register.tables[ids[1]].length > 1 ||
-        register.tables[ids[3]].length > 10)
+      !pro ||
+      (pass && leis.length > pass.limit) ||
+      (billing &&
+        !demo.length &&
+        !(await db(billing).passAccess(
+          leis.map((lei) => hash(billing + ":" + lei)),
+        )))
     )
       return {
         ...result,
-        error: "Pro is required above one entity or ten contracts.",
+        error: pass
+          ? "Pass expired, refunded or LEI limit reached."
+          : "A filing pass is required to export this ZIP.",
+        proUpgrade: proUpgrade(0),
         status: 402,
       };
-    if (!(await meter().reserve("compile", pro)))
-      return {
-        ...result,
-        error: "Monthly export allowance reached.",
-        status: 429,
-      };
-    const file = compile(register);
+    const file = {
+      ...compile(register),
+      ...(pass && demo.length ? { demo: true } : {}),
+    };
     if (path === "/api/compile" && body.store === false)
       return { ...result, ...file };
     const id = secret();
@@ -565,8 +608,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   if (path === "/mcp") {
     return mcp(
       body,
-      async () => (pro = await licensed(env, license)),
-      () => meter().reserve("mcp", pro),
+      authenticate,
+      async (registerTool) =>
+        (registerTool && !!pass) || meter().reserve("mcp", pro && !pass),
       run,
       (lei, check) => {
         if (lei && check)
@@ -619,7 +663,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     }
     let register = extract(text);
     if (!register && body.ai === true) {
-      if (!(await meter().reserve("ai", pro)))
+      if (!(await meter().reserve("ai", pro && !pass)))
         return fail("Monthly AI allowance reached.", 429);
       const output = (await env.AI.run(
         "@cf/meta/llama-3.3-70b-instruct-fp8-fast",

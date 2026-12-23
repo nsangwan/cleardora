@@ -52,6 +52,7 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
     granted: boolean,
     license?: string,
     billing?: string,
+    benefit?: string,
   ) {
     // Legacy records and in-flight RPCs use numeric milliseconds. JSON stores
     // nanoseconds as a decimal string to avoid losing precision.
@@ -73,6 +74,7 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
       )
         return;
     }
+    if (benefit) this.put("benefit", benefit);
     this.put("grant", { at: incoming.toString(), granted });
     if (license) this.put("license", license);
     if (billing) this.put("billing", billing);
@@ -90,25 +92,55 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
       granted:
         !!this.get<{ granted: boolean }>("grant")?.granted &&
         this.get<string>("license") === license,
+      benefit: this.get<string>("benefit") ?? null,
       billing: this.get<string>("billing") ?? null,
     };
   }
   // A late refund of an earlier renewal must not cancel a newer paid period.
-  async recordOrder(order: string, created: string, refunded: boolean) {
+  async recordOrder(
+    order: string,
+    created: string,
+    refunded: boolean,
+    limit?: 1 | 10,
+  ) {
     const last = this.get<{ created: string; refunded: boolean }>("latest");
+    // One-time order dates are immutable. A refund always wins.
+    if (limit && last && (last.refunded || !refunded)) return;
     if (
+      !limit &&
       last &&
       (BigInt(created) < BigInt(last.created) ||
         (created === last.created && last.refunded))
     )
       return;
     this.put("latest", { created, refunded });
+    if (limit) {
+      const expiry = new Date(Number(BigInt(created) / 1000000n));
+      const month = expiry.getUTCMonth();
+      expiry.setUTCFullYear(expiry.getUTCFullYear() + 1);
+      if (expiry.getUTCMonth() !== month) expiry.setUTCDate(0);
+      this.put("pass", { limit, expires: expiry.getTime() });
+    }
     const key = "paid:" + order;
     if (refunded || this.get(key)) return;
     // No await between checking the order, queueing it and scheduling delivery.
     // Existing true markers represent already counted orders.
     this.put(key, "pending");
     await this.ctx.storage.setAlarm(Date.now() + 1000);
+  }
+  // Synchronous so concurrent exports cannot exceed the order's allocation.
+  passAccess(leis: string[] = []) {
+    const pass = this.get<{ limit: 1 | 10; expires: number }>("pass");
+    if (!pass || this.refunded() || Date.now() >= pass.expires) return false;
+    if (leis.length) {
+      const used = new Set(this.get<string[]>("leis") ?? []);
+      for (const lei of leis) {
+        used.add(lei);
+        if (used.size > pass.limit) return false;
+      }
+      this.put("leis", [...used]);
+    }
+    return pass;
   }
   refunded() {
     return this.get<{ refunded: boolean }>("latest")?.refunded ?? false;
