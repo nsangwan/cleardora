@@ -8,7 +8,7 @@ import {
   passes,
 } from "./upgrade";
 import { ids, schemas } from "./templates";
-import { validateLei } from "./lei";
+import { LEI_FORMAT_HINT, validateLei } from "./lei";
 import {
   normalizeMcpArguments,
   normalizeMcpLeiArg,
@@ -157,7 +157,7 @@ const toolConfigs = [
     schema: {
       type: "string",
       description:
-        "20-character ISO 17442 Legal Entity Identifier (18 uppercase alphanumeric characters followed by 2 MOD 97-10 check digits, no spaces or hyphens). Example: 5493001KJTIIGC8Y1R12.",
+        "20-character ISO 17442 Legal Entity Identifier (18 uppercase alphanumeric characters followed by 2 MOD 97-10 check digits, no internal spaces or hyphens). Lowercase letters and surrounding whitespace are normalized. Example: 5493001KJTIIGC8Y1R12.",
       examples: ["5493001KJTIIGC8Y1R12"],
     },
     annotations: {
@@ -217,8 +217,7 @@ function buildRepairHint(
 
   let summary: string;
   if (toolIndex === 2) {
-    summary =
-      'Supply a 20-character ISO 17442 LEI string in { lei: "5493001KJTIIGC8Y1R12" }.';
+    summary = LEI_FORMAT_HINT;
   } else if (toolIndex === 3) {
     summary =
       'Supply one of the 15 EBA DORA 4.0 template IDs in { template: "b_02.01" }.';

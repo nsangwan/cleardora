@@ -411,7 +411,7 @@ export function normalizeMcpLeiArg(
 ): string | null {
   const raw = unwrapForKey(args, ["lei", "entityLei", "entity_lei", "LEI"]);
   if (typeof raw !== "string") return null;
-  return raw.trim();
+  return raw.trim() ? raw : null;
 }
 
 export function normalizeMcpRegisterArgs(args: Record<string, unknown>) {

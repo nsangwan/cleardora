@@ -109,6 +109,15 @@ const rpc = (name: string, args: unknown) => ({
   method: "tools/call",
   params: { name, arguments: args },
 });
+it.each([" 990000DORATEST000133 ", "990000doratest000133"])(
+  "excludes normalized sample LEI %s from real runs",
+  async (lei) => {
+    await (await post("/api/lei", { lei })).flush();
+    await (await post("/mcp", rpc("validate_lei_checksum", { lei }))).flush();
+    expect(ingest).not.toHaveBeenCalled();
+  },
+);
+
 it("excludes samples, previews, internal requests and unconfigured workers", async () => {
   for (const headers of [
     "X-Sample",

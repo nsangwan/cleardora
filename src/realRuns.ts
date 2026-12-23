@@ -74,9 +74,11 @@ export function captureRun(
 ) {
   const token = env.OPS_EVAL_INGEST_TOKEN?.trim();
   if (!token || !ctx?.waitUntil || runStage(req) !== "real_run") return;
-  const entity =
-    "lei" in input ? input.lei : input.tables[ids[0]]?.[0]?.entityLei;
-  if (entity?.startsWith("990000DORATEST")) return;
+  const isSample =
+    "lei" in input
+      ? /^\s*990000DORATEST/i.test(input.lei)
+      : input.tables[ids[0]]?.[0]?.entityLei?.startsWith("990000DORATEST");
+  if (isSample) return;
   const durationMs = Date.now() - started;
   // Yield before scrubbing so even local serialization stays off the response path.
   async function send() {

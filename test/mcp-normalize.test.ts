@@ -27,6 +27,52 @@ async function callValidate(args: unknown) {
   });
 }
 
+describe("validate_lei_checksum", () => {
+  const check = (lei: unknown) =>
+    rpc("tools/call", {
+      name: "validate_lei_checksum",
+      arguments: { lei },
+    });
+  it("explains how to repair malformed LEIs", async () => {
+    const { result } = await check("INVALID");
+    expect(result.structuredContent).toMatchObject({
+      valid: false,
+      format: false,
+      expectedLei: null,
+      expectedCheckDigits: null,
+      message: expect.stringContaining("ISO 17442"),
+      repairHint: expect.stringContaining("^[A-Z0-9]{18}[0-9]{2}$"),
+    });
+    expect(result.structuredContent.repairHint).toContain(
+      "990000DORATEST000133",
+    );
+    expect(JSON.parse(result.content[0].text)).toEqual(
+      result.structuredContent,
+    );
+  });
+  it.each([
+    ["990000doratest000133", true, true],
+    ["990000DORATEST000133", true, false],
+    ["990000DORATEST000199", false, false],
+  ] as const)("checks %s", async (lei, valid, normalized) => {
+    const { result } = await check(lei);
+    expect(result.structuredContent).toMatchObject({
+      valid,
+      format: true,
+      normalized,
+      normalizedLei: lei.toUpperCase(),
+      expectedLei: "990000DORATEST000133",
+      expectedCheckDigits: "33",
+    });
+    if (!valid) expect(result.structuredContent.repairHint).toContain("33");
+  });
+  it.each([null, 42, "", " "])("rejects invalid arguments %j", async (lei) => {
+    const { error } = await check(lei);
+    expect(error.code).toBe(-32602);
+    expect(error.data.repairHint.summary).toContain("ISO 17442");
+  });
+});
+
 describe("MCP argument & DORA-03 normalization", () => {
   it("normalizes stringified JSON arguments and stringified register payloads", async () => {
     const reg = sample(0);

@@ -3,7 +3,8 @@ import { DurableObject } from "cloudflare:workers";
 import { randomBytes, createHmac, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { ids, leiType, yes, type Row, type Register } from "./templates";
-import { country, validateLei } from "./verifier";
+import { country } from "./verifier";
+import { validateCanonicalLei } from "./lei";
 import type { compile } from "./compiler";
 export const secret = () => randomBytes(24).toString("hex");
 type Entry = { v: string };
@@ -267,11 +268,11 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
         (p) =>
           typeof p.legalName !== "string" ||
           !p.legalName.trim() ||
-          !validateLei(p.lei).valid ||
+          !validateCanonicalLei(p.lei).valid ||
           !country(p.country),
       ) ||
       new Set(people.map((x) => x.lei)).size !== people.length ||
-      (parentLei && !validateLei(parentLei).valid) ||
+      (parentLei && !validateCanonicalLei(parentLei).valid) ||
       !country(locationOfDataProcessing) ||
       !country(locationOfDataStorage)
     )

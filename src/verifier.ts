@@ -11,7 +11,7 @@ import {
 } from "./templates";
 import { authorities } from "./samples";
 import codes from "./codes.json";
-import { validateLei } from "./lei";
+import { validateCanonicalLei } from "./lei";
 export { validateLei, computeValidLei } from "./lei";
 const refs =
   "EBA-330 EBA-PKG-01 EBA-PARAM-01 EBA-808 EBA-FILE-01 EBA-CSV-01 EBA-DATE-01 EBA-NUM-01 ISO-17442 ISO-17442 VR-0101 VR-0102 VR-0103 EBA-DOMAIN-01 VR-0201 VR-0202 VR-0203 VR-0301 VR-0302 VR-0401 VR-0501 VR-0502-RANK VR-0502-DATA VR-0601 VR-0601-LINK VR-0701 VR-9901 EBA-CONC-01 EBA-EXPIRY-01 EBA-DEACT-INFO".split(
@@ -50,7 +50,7 @@ const entityType = (s: string) =>
   codes.CT.includes(s) && !["eba_CT:x212", "eba_CT:x213"].includes(s);
 const providerKey = (s: string, type: string) =>
   type === leiType
-    ? validateLei(s).valid
+    ? validateCanonicalLei(s).valid
     : /^eba_qCO:qx200[123]$/.test(type) && /^[\w.-]{2,80}$/.test(s);
 const key = (...v: string[]) => JSON.stringify(v);
 const lineKey = (v: Row) => key(v.contractRef, v.serviceCode, v.providerId);
@@ -211,7 +211,7 @@ export function verify(input: Register, initial: Issue[] = []) {
             !type &&
             v.length === 20)
         ) {
-          const check = validateLei(v);
+          const check = validateCanonicalLei(v);
           if (!check.format)
             fail(
               9,

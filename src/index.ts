@@ -528,7 +528,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     return fail("Invalid UTF-8 or JSON");
   }
   if (path === "/api/lei") {
-    const lei = String(body.lei ?? "");
+    const lei = typeof body?.lei === "string" ? body.lei : "";
     const check = validateLei(lei);
     captureRun(ctx, req, env, started, { lei }, check);
     track({

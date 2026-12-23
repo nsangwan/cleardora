@@ -63,8 +63,33 @@ it("expected digits", () =>
   expect(validateLei("5493001KJTIIGC8Y1R13").expectedCheckDigits).toBe("12"));
 it("generated LEI", () =>
   expect(computeValidLei("5493001KJTIIGC8Y1R")).toBe("5493001KJTIIGC8Y1R12"));
-it("format strict", () =>
-  expect(validateLei("5493001kjtiigc8y1r12").valid).toBe(false));
+it("normalizes standalone checks but keeps register identifiers strict", () => {
+  expect(validateLei(" 5493001kjtiigc8y1r12 ").valid).toBe(true);
+  const register = sample(0);
+  const row = register.tables["b_01.01"][0];
+  row.entityLei = row.entityLei.toLowerCase();
+  expect(verify(register).errors.some((e) => e.id === "DORA-09")).toBe(true);
+});
+it.each([
+  null,
+  undefined,
+  123,
+  {},
+  ["990000DORATEST000133"],
+  "",
+  "  ",
+  "990000DORATEST0001XX",
+  "990000DORATEſT000133",
+])("rejects malformed LEI %j", (value) => {
+  expect(validateLei(value)).toMatchObject({
+    valid: false,
+    format: false,
+    expectedLei: null,
+    expectedCheckDigits: null,
+    normalizedLei: null,
+    repairHint: expect.stringContaining("ISO 17442"),
+  });
+});
 it("reject invalid prefix", () =>
   expect(() => computeValidLei("bad")).toThrow());
 const mutations: [number, (r: Register) => unknown][] = [
