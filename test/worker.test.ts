@@ -606,7 +606,7 @@ it("links to the canonical site, hub, support and beacon", async () => {
   const response = await exports.default.fetch(url);
   const html = await response.text();
   expect(html).toContain('rel="canonical" href="' + url + '"');
-  expect(html).toContain('href="https://pistacks.com"');
+  expect(html).toContain('href="https://hub.pistacks.com"');
   expect(html).toContain("mailto:hello@pistacks.com");
   expect(html).toContain("https://ops.pistacks.com/beacon.js");
   expect(response.headers.get("Content-Security-Policy")).toContain(

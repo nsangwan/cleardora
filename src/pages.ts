@@ -107,7 +107,7 @@ export function page(path: string, live: boolean, invoiceOnly = false) {
       '<section class="panel">Use authorized data only. You are responsible for checking accuracy, taxonomy and local portal requirements. ClearDORA does not file reports or provide legal advice. Pro activation is by agreement. Contact hello@pistacks.com.</section>',
     "/security": `<article class="panel security">
 <h2>Checking a register</h2>
-<p>Cloudflare processes uploads and pasted data. Validation alone does not create a workspace. Workers AI handles unstructured text when you select AI extraction. The verifier uses deterministic rules.</p>
+<p>Cloudflare processes uploads and pasted data. Validation alone does not create a workspace. cloud text extraction handles unstructured text when you select AI extraction. The verifier uses rule-based rules.</p>
 <h2>ZIP files and sharing</h2>
 <p>Browser exports and default API exports create a ZIP scheduled for deletion after 24 hours. Anyone with the link can download it. For an inline ZIP only, send <code>store: false</code> alongside <code>register</code> to <code>POST /api/compile</code>. This skips the download link and public badge.</p>
 <p>Publishing a badge makes the reporting period visible by LEI. Single-use supplier links expire after seven days. The workspace keeps the register and answers until replacement or deletion. Contact <a href="mailto:hello@pistacks.com">hello@pistacks.com</a> for deletion.</p>
@@ -146,7 +146,7 @@ ${
 <section class="panel"><h2>Register input</h2><label for="preset">Sample register</label><select id="preset" data-default="${local?.cc ?? (path.startsWith("/dnb") ? "1" : path.startsWith("/cbi") ? "IE" : path.startsWith("/cssf") ? "LU" : "0")}"><option value="0">Berlin Payment Institution · DE</option><option value="1">Amsterdam MiCA CASP · NL group</option><option value="3">Broken LEI and rank chain</option><option value="2">Broken spreadsheet draft</option><option value="zip">Empty header and BOM · ZIP</option><option value="IE">Dublin Payments · IE</option><option value="LU">Luxembourg Payments · LU</option><option value="FR">Paris Paiements · FR</option><option value="AT">Wien Zahlungsdienste · AT</option><option value="BE">Brussels Payments · BE</option></select>
 <div class="tabs"><button id="uploadTab" aria-pressed="true">Upload file</button><button id="pasteTab">Paste or edit</button><button id="vendorTab">Supplier link</button></div>
 <div id="upload"><label id="drop"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V3m-6 6 6-6 6 6M4 14v5q0 2 2 2h12q2 0 2-2v-5"/></svg><b>Drop a register here or <u>browse</u></b>ZIP, CSV or JSON · up to 8 MiB<input type="file" accept=".zip,.csv,.json" id="file"></label><a href="/template.csv" download>↓ Download CSV template</a></div>
-<div id="paste" hidden><textarea id="editor" aria-label="Register JSON, contract CSV or text" spellcheck="false"></textarea><label><input id="ai" type="checkbox"> Use Workers AI for unstructured text</label></div>
+<div id="paste" hidden><textarea id="editor" aria-label="Register JSON, contract CSV or text" spellcheck="false"></textarea><label><input id="ai" type="checkbox"> Auto-extract unstructured vendor text</label></div>
 <div id="vendor" hidden><label>Contract and service<select id="service"></select></label><button id="invite">Create single-use link</button><input aria-label="Invitation URL" readonly id="link" hidden><button id="refresh" class="secondary">Load supplier answers</button></div>
 <button id="run">Run verification →</button><output id="notice" role="status"></output></section>
 <section class="panel result"><div class="between"><h2>Verification results</h2><small id="source">SAMPLE</small></div><div id="summary" aria-live="polite"></div><div id="issues"></div><button id="repair" hidden>Restore the header, remove BOM &amp; recheck</button>
@@ -158,7 +158,7 @@ ${
   path === "/"
     ? `<section class="panel proof">
 <div><h2>30 checks across 15 templates</h2>
-<p>Deterministic checks cover LEI checksums, contract links and subcontractor ranks. <a href="/security">How we handle your data →</a></p>
+<p>Automated EBA 4.0 checks cover LEI checksums, contract links and subcontractor ranks. <a href="/security">How we handle your data →</a></p>
 <p>Both passes are one-time purchases. <a href="/pricing#wise-invoice-panel">Request a Wise B2B invoice</a> for bank transfer.</p></div>
 <form id="checklist" method="post" action="/api/v1/email-capture">
 <h2>Get the preflight checklist</h2>
@@ -174,5 +174,5 @@ ${
     .map(([p, t]) => '<a href="' + p + '">' + t + "</a>")
     .join(
       "",
-    )}<a href="https://pistacks.com">PiStacks</a></div></footer></main></body></html>`;
+    )}<a href="https://hub.pistacks.com">PiStacks</a></div></footer></main></body></html>`;
 }
