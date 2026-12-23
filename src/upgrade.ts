@@ -1,5 +1,6 @@
 import { ids } from "./templates";
 
+export const PRO_MONTHLY_USD = 149;
 export const CHECKOUT_URL = "https://cleardora.pistacks.com/checkout/pro";
 export const FILING_URL = "https://cleardora.pistacks.com/checkout/filing-pass";
 export const ADVISOR_URL =
@@ -67,7 +68,7 @@ export function getPublicConfig(env: {
     currencies: [...BILLING_CURRENCIES],
     billing: {
       passes,
-      monthlyUsd: 149,
+      monthlyUsd: PRO_MONTHLY_USD,
       currencies: [...BILLING_CURRENCIES],
       wiseInvoiceAvailable: true,
     },

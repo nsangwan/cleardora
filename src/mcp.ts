@@ -1,6 +1,8 @@
 import { sample } from "./samples";
 import registry from "../server.json";
 import {
+  CHECKOUT_URL,
+  PRO_MONTHLY_USD,
   PRICING_URL,
   WISE_INVOICE_URL,
   proUpgrade,
@@ -138,7 +140,7 @@ const toolConfigs = [
     name: "compile_dora_xbrl_csv",
     title: "Compile DORA xBRL-CSV Filing Package",
     description:
-      "Check and compile an EBA 4.0 xBRL-CSV ZIP package using an export credit. Pass { register: { parameters, tables } } with matching parameters and b_01.01/b_01.02 rows (see GET https://cleardora.pistacks.com/api/sample).",
+      "Check and compile an EBA 4.0 xBRL-CSV ZIP package with a filing pass or Pro. Pass { register: { parameters, tables } } with matching parameters and b_01.01/b_01.02 rows (see GET https://cleardora.pistacks.com/api/sample).",
     key: "register",
     schema: register,
     annotations: {
@@ -288,6 +290,22 @@ export const mcpMetadata = {
   },
 };
 
+const { limits, advisor } = mcpMetadata.upgrade;
+const pricing = [
+  `Free: ${limits.free.monthlyMcpCalls} MCP calls/month for validation, LEI checks and schema lookup, no ZIP exports.`,
+  `${passes.plan} for ${passes.leiLimit} LEI: ${passes.filingPassUrl}`,
+  `${advisor.plan} Pass ($${advisor.oneTimeUsd} once) for up to ${advisor.leiLimit} LEIs: ${advisor.url}`,
+  `Both passes include unlimited register checks and ZIP exports for ${passes.months} months without auto-renewal. LEI checks and schema lookups share ${limits.free.monthlyMcpCalls} calls/month on either pass.`,
+  `Pro ($${PRO_MONTHLY_USD}/mo): ${limits.pro.monthlyMcpCalls.toLocaleString("en-US")} MCP calls/month and unlimited ZIP exports: ${CHECKOUT_URL}`,
+  `Wise B2B invoice: ${WISE_INVOICE_URL}`,
+  "After payment, set the Authorization: Bearer <Polar license key> header on /mcp requests.",
+].join("\n");
+
+const listedTools = tools.map((tool) => ({
+  ...tool,
+  description: `${tool.description}\n${pricing}`,
+}));
+
 export async function mcp(
   body: any,
   access: boolean | (() => Promise<boolean>),
@@ -325,7 +343,7 @@ export async function mcp(
         : versions[2],
     });
   if (method === "ping") return reply({});
-  if (method === "tools/list") return reply({ tools });
+  if (method === "tools/list") return reply({ tools: listedTools });
   if (method !== "tools/call") return err(-32601, "Unknown method");
   const i = tools.findIndex((x) => x.name === params?.name),
     args = normalizeMcpArguments(params?.arguments);

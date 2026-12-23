@@ -341,6 +341,42 @@ it("tool list", async () => {
     assertDescribedProperties(tool.inputSchema, tool.name);
   }
 });
+it("shows checkout terms and license activation on every listed tool", async () => {
+  const { tools: listed, _meta } = (await rpc("tools/list")).result;
+  const { upgrade } = _meta;
+  for (const { name, description } of listed) {
+    expect(description, name).toContain(
+      "Free: 100 MCP calls/month for validation, LEI checks and schema lookup, no ZIP exports.",
+    );
+    expect(description, name).toContain(
+      "2027 Filing Pass ($199 once) for 1 LEI: https://cleardora.pistacks.com/checkout/filing-pass",
+    );
+    expect(description, name).toContain(
+      "Advisor / Group Pass ($499 once) for up to 10 LEIs: https://cleardora.pistacks.com/checkout/advisor-pass",
+    );
+    expect(description, name).toContain(
+      "unlimited register checks and ZIP exports for 12 months without auto-renewal",
+    );
+    expect(description, name).toContain(
+      "LEI checks and schema lookups share 100 calls/month on either pass",
+    );
+    expect(description, name).toContain(
+      "Pro ($149/mo): 10,000 MCP calls/month and unlimited ZIP exports: https://cleardora.pistacks.com/checkout/pro",
+    );
+    expect(description, name).toContain(
+      "Wise B2B invoice: https://cleardora.pistacks.com/pricing#wise-invoice-panel",
+    );
+    expect(description, name).toContain(
+      "Authorization: Bearer <Polar license key>",
+    );
+    for (const url of [
+      upgrade.checkoutUrl,
+      upgrade.advisorPassUrl,
+      upgrade.wiseInvoiceUrl,
+    ])
+      expect(description, name).toContain(url);
+  }
+});
 it("ping", async () => expect((await rpc("ping")).result).toEqual({}));
 it("notifications", async () =>
   expect(
