@@ -3,7 +3,43 @@ export const OPS_APP = "cleardora";
 export const SENTRY_DSN =
   "https://705b84095337618d7c57a44ad84a72b5@o4511750465650688.ingest.de.sentry.io/4512603742666832";
 
+// Match pistack-ops hygiene.ts. Never forward a client-supplied object.
+const mcpClients = new Set([
+  "claude",
+  "claude-ai",
+  "claude-desktop",
+  "claude-code",
+  "claude-vscode",
+  "chatgpt",
+  "codex",
+  "codex-mcp-client",
+  "cursor",
+  "vscode",
+  "cline",
+  "windsurf",
+  "gemini-cli",
+  "mcp-inspector",
+  "inspector",
+  "mcp-remote",
+]);
+
+export function mcpClientName(value: unknown) {
+  const name =
+    typeof value === "string" && value.length <= 64
+      ? value.trim().toLowerCase()
+      : "";
+  return mcpClients.has(name) ? name : "unknown";
+}
+
 export type OpsEventPayload =
+  | {
+      app: string;
+      kind: "funnel";
+      stage: "mcp_call";
+      route: string;
+      toolName: string;
+      clientInfo: { name: string };
+    }
   | {
       app: string;
       kind: "error";
@@ -20,7 +56,6 @@ export type OpsEventPayload =
         | "sample_run"
         | "real_run"
         | "own_data_success"
-        | "mcp_call"
         | "upgrade_click"
         | "email_capture"
         | "lead_intent";
@@ -300,6 +335,14 @@ export async function reportOps(
       headers["User-Agent"] = browserAgent(ua)
         ? "Mozilla/5.0"
         : "ClearDORA-Bot";
+    } else if (event.kind === "funnel" && event.stage === "mcp_call") {
+      // Preserve Ops bot classification without sending a raw client identifier.
+      const bot =
+        ua.trim().length < 8 ||
+        /bot|crawl|spider|slurp|bingpreview|headless|curl|wget|python-urllib|pistackverifier|lighthouse|gtmetrix|facebookexternalhit/i.test(
+          ua,
+        );
+      headers["User-Agent"] = bot ? "ClearDORA-Bot" : "ClearDORA-MCP";
     } else if (ua) headers["User-Agent"] = ua;
     const opsTask = fetch(OPS_INGEST_URL, {
       method: "POST",

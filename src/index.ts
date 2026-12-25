@@ -32,6 +32,7 @@ import {
   browserAgent,
   synthetic,
   runStage,
+  mcpClientName,
   emitOps,
   OPS_APP as app,
   sanitizeOpsMessage,
@@ -609,11 +610,18 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       async (registerTool) =>
         (registerTool && !!pass) || meter().reserve("mcp", pro && !pass),
       run,
-      (lei, check) => {
+      (toolName, lei, check) => {
         if (lei && check)
           captureRun(ctx, req, env, started, { lei }, check, tools[2].name);
         if (runStage(req))
-          emitOps(ctx, req, { app, kind: "funnel", stage: "mcp_call", route });
+          emitOps(ctx, req, {
+            app,
+            kind: "funnel",
+            stage: "mcp_call",
+            route,
+            toolName,
+            clientInfo: { name: mcpClientName(body.params?.clientInfo?.name) },
+          });
       },
     );
   }

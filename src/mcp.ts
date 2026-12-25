@@ -311,7 +311,11 @@ export async function mcp(
   access: boolean | (() => Promise<boolean>),
   quota: (registerTool: boolean) => Promise<boolean>,
   run: (input: any, compile: boolean) => Promise<any>,
-  onCall?: (lei?: string, check?: ReturnType<typeof validateLei>) => void,
+  onCall?: (
+    toolName: string,
+    lei?: string,
+    check?: ReturnType<typeof validateLei>,
+  ) => void,
 ) {
   let pro = access === true;
   const { id, method, params } = body ?? {};
@@ -334,7 +338,8 @@ export async function mcp(
   if (body?.jsonrpc !== "2.0" || typeof method !== "string")
     return err(-32600, "Invalid request");
   if (id === undefined) return new Response(null, { status: 202 });
-  if (method === "initialize")
+  if (method === "initialize") {
+    onCall?.(method);
     return reply({
       serverInfo,
       capabilities: { tools: {} },
@@ -342,8 +347,11 @@ export async function mcp(
         ? params.protocolVersion
         : versions[2],
     });
-  if (method === "ping") return reply({});
-  if (method === "tools/list") return reply({ tools: listedTools });
+  }
+  if (method === "ping" || method === "tools/list") {
+    onCall?.(method);
+    return reply(method === "ping" ? {} : { tools: listedTools });
+  }
   if (method !== "tools/call") return err(-32601, "Unknown method");
   const i = tools.findIndex((x) => x.name === params?.name),
     args = normalizeMcpArguments(params?.arguments);
@@ -394,8 +402,8 @@ export async function mcp(
           ? validateLei(leiArg!)
           : await run(registerArg!.register, i === 1);
     if (allowed) {
-      if (i === 2) onCall?.(leiArg!, data);
-      else onCall?.();
+      if (i === 2) onCall?.(tools[i].name, leiArg!, data);
+      else onCall?.(tools[i].name);
     }
   } catch {
     data = {

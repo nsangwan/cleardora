@@ -578,7 +578,76 @@ it("excludes automated previews, internal runs and empty samples", async () => {
   ]);
 });
 
-it("counts only normalized calls and includes upgrade metadata inside JSON-RPC results", async () => {
+it("attributes each normalized MCP tool using only allowlisted labels", async () => {
+  const spy = vi.spyOn(ops, "emitOps");
+  const inputs = {
+    validate_dora_roi: { register: sample(0) },
+    compile_dora_xbrl_csv: { register: sample(0) },
+    validate_lei_checksum: { lei: "5493001KJTIIGC8Y1R12" },
+    lookup_dora_template_schema: { template: "b_01.01" },
+  };
+  for (const [name, args] of Object.entries(inputs)) {
+    await request("/mcp", {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name,
+        arguments: args,
+        clientInfo: {
+          name: " Codex-MCP-Client ",
+          version: "private@example.org",
+        },
+      },
+    });
+  }
+  expect(
+    spy.mock.calls
+      .map((c) => c[2])
+      .filter((e) => e.kind === "funnel" && e.stage === "mcp_call"),
+  ).toEqual(
+    Object.keys(inputs).map((toolName) => ({
+      app: "cleardora",
+      kind: "funnel",
+      route: "/mcp",
+      stage: "mcp_call",
+      toolName,
+      clientInfo: { name: "codex-mcp-client" },
+    })),
+  );
+});
+
+it("discards private and malformed client labels", async () => {
+  const spy = vi.spyOn(ops, "emitOps");
+  const names = [
+    "codex@example.org",
+    "cursor-private",
+    "codex" + " ".repeat(60),
+    ["codex"],
+    {},
+    123,
+    null,
+  ];
+  for (const name of names)
+    await request("/mcp", {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ping",
+      params: { clientInfo: { name } },
+    });
+  expect(spy.mock.calls.map((c) => c[2])).toEqual(
+    names.map(() => ({
+      app: "cleardora",
+      kind: "funnel",
+      route: "/mcp",
+      stage: "mcp_call",
+      toolName: "ping",
+      clientInfo: { name: "unknown" },
+    })),
+  );
+});
+
+it("counts discovery and normalized calls and includes upgrade metadata inside JSON-RPC results", async () => {
   const spy = vi.spyOn(ops, "emitOps");
   const rpc = async (method: string, params = {}) =>
     (
@@ -593,9 +662,11 @@ it("counts only normalized calls and includes upgrade metadata inside JSON-RPC r
     { name: "validate_lei_checksum", arguments: { lei: " " } },
   ])
     expect((await rpc("tools/call", params)).error.code).toBe(-32602);
-  const init = await rpc("initialize"),
-    list = await rpc("tools/list");
   expect(spy).not.toHaveBeenCalled();
+  const init = await rpc("initialize", { clientInfo: { name: "cursor" } }),
+    list = await rpc("tools/list", {
+      clientInfo: { name: "codex-mcp-client" },
+    });
   for (const result of [
     init,
     list,
@@ -617,7 +688,17 @@ it("counts only normalized calls and includes upgrade metadata inside JSON-RPC r
     });
   }
   expect(spy.mock.calls.map((c) => c[2])).toEqual([
-    expect.objectContaining({ stage: "mcp_call" }),
+    ...[
+      ["initialize", "cursor"],
+      ["tools/list", "codex-mcp-client"],
+      ["validate_lei_checksum", "unknown"],
+    ].map(([toolName, name]) =>
+      expect.objectContaining({
+        stage: "mcp_call",
+        toolName,
+        clientInfo: { name },
+      }),
+    ),
   ]);
   for (const header of [
     "x-vitest",
