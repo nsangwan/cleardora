@@ -59,7 +59,7 @@ export async function priceFeedback(req: Request) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           app: OPS_APP,
-          plan: "pro",
+          plan: "filing",
           email,
           targetPrice,
           note,

@@ -428,6 +428,7 @@ it("retries failed paid deliveries without losing entitlement or replaying ackno
 it("counts only activated checkout navigations and suppresses rapid repeats", async () => {
   const spy = vi.spyOn(ops, "emitOps");
   const navigation = {
+    "cf-connecting-ip": "192.0.2.44",
     "sec-fetch-site": "same-origin",
     "sec-fetch-user": "?1",
     "sec-fetch-mode": "navigate",
@@ -468,6 +469,8 @@ it("counts only activated checkout navigations and suppresses rapid repeats", as
   expect(await redirect(direct)).toBeNull();
   expect(await redirect({ ...direct, "sec-fetch-site": "none" })).toBeNull();
   await redirect({});
+  for (const ip of ["", "2a06:98c0:3600::103"])
+    expect(await redirect({ ...navigation, "cf-connecting-ip": ip })).toBeNull();
   await redirect(navigation, "/checkout/pro", "HEAD");
   const unknown = await worker.fetch(
     new Request(new URL("/checkout/unknown", url), { headers: navigation }),
@@ -496,7 +499,12 @@ it("counts only activated checkout navigations and suppresses rapid repeats", as
     createExecutionContext(),
   );
   expect(spy.mock.calls.map((c) => c[2])).toEqual(
-    Array(4).fill(expect.objectContaining({ stage: "upgrade_click" })),
+    Array(2).fill(
+      expect.objectContaining({
+        stage: "upgrade_click",
+        ipHash: expect.stringMatching(/^[a-f0-9]{16}$/),
+      }),
+    ),
   );
 });
 
@@ -820,6 +828,7 @@ it.each(["filing-pass", "advisor-pass"])(
         createExecutionContext(),
       );
     const meta = {
+      "cf-connecting-ip": "192.0.2.44",
       "sec-fetch-site": "same-origin",
       "sec-fetch-user": "?1",
       "sec-fetch-dest": "document",
@@ -827,7 +836,19 @@ it.each(["filing-pass", "advisor-pass"])(
       "user-agent": "Mozilla/5.0 (Test)",
     };
     expect((await get({})).headers.has("set-cookie")).toBe(false);
+    const spy = vi.spyOn(ops, "emitOps");
+    expect(
+      (await get({ ...meta, "sec-fetch-site": "none" })).headers.has(
+        "set-cookie",
+      ),
+    ).toBe(false);
     const res = await get(meta);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][2]).toMatchObject({
+      stage: "upgrade_click",
+      route: "/checkout/" + name,
+      ipHash: hash("cleardora:192.0.2.44").slice(0, 16),
+    });
     expect(res.status).toBe(307);
     expect(res.headers.get("location")).toBe(
       name === "filing-pass"

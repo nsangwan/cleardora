@@ -10,7 +10,7 @@ import { verify, validateLei } from "./verifier";
 import { validateZip, decode, encodingIssue } from "./zip";
 import { ids, normalize, type Register, type Row } from "./templates";
 import {
-  CHECKOUT_URL,
+  PRO_CHECKOUT_URL,
   FILING_URL,
   ADVISOR_URL,
   passes,
@@ -128,22 +128,18 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     // Require a user-activated browser navigation for telemetry only. Clients
     // without Fetch Metadata still get the same checkout redirect.
     const h = req.headers;
+    const ip = h.get("cf-connecting-ip");
     if (
       req.method === "GET" &&
       !synthetic(req) &&
       h.get("x-preview") !== "1" &&
       browserAgent(h.get("user-agent") ?? "") &&
-      // Direct opens (including page.goto) can also carry Sec-Fetch-User.
-      // Keep web links from external MCP clients eligible.
-      ["same-origin", "same-site", "cross-site"].includes(
-        h.get("sec-fetch-site") ?? "",
-      ) &&
+      h.get("sec-fetch-site") === "same-origin" &&
+      ip &&
+      ip !== "2a06:98c0:3600::103" &&
       h.get("sec-fetch-user") === "?1" &&
       h.get("sec-fetch-mode") === "navigate" &&
       h.get("sec-fetch-dest") === "document" &&
-      !/playwright|puppeteer|selenium|preview/i.test(
-        h.get("user-agent") ?? "",
-      ) &&
       !/prefetch|prerender/i.test(
         [h.get("sec-purpose"), h.get("purpose"), h.get("x-purpose")].join(" "),
       ) &&
@@ -157,13 +153,14 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         app,
         kind: "funnel",
         stage: "upgrade_click",
+        ipHash: hash(app + ":" + ip).slice(0, 16),
         route,
       });
     }
     return new Response(null, { status: 307, headers });
   }
   // The existing Polar link returns to the old origin. Keep sessionStorage
-  // activation on the same host as the workbench.
+  // activation on the same host as the validator.
   if (
     get &&
     url.hostname === "dora.pistacks.com" &&
@@ -236,9 +233,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           "",
           "## Pricing & Upgrade",
           `- POST ${base}/api/v1/entitlement with Authorization: Bearer <Polar license key> to check your access.`,
-          `- [ClearDORA Pricing](${base}/pricing): ClearDORA Pro ($149/mo) for unlimited 15-template xBRL-CSV ZIP exports, multi-entity consolidation, and supplier portals`,
+          `- [ClearDORA Pricing](${base}/pricing): 2027 Filing Pass ($199 once for 1 LEI)`,
           `- Free ZIP/CSV validation. Unlimited exports for 12 months, no auto-renewal: [2027 Filing Pass, $199 once for 1 LEI](${FILING_URL}) or [Advisor / Group, $499 once for up to 10 LEIs](${ADVISOR_URL})`,
-          `- [Start Pro checkout](${CHECKOUT_URL})`,
+          `- [Optional Pro subscription ($149/mo)](${PRO_CHECKOUT_URL})`,
           `- [Wise B2B Invoice](${base}/pricing#wise-invoice-panel): Request a Wise Business invoice in EUR, GBP, USD, or CAD (SEPA, Faster Payments, ACH, EFT) via POST ${base}/api/v1/lead`,
         ].join("\n"),
       );
@@ -281,7 +278,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           pricingUrl: base + "/pricing",
           checkoutUrl: FILING_URL,
           checkoutRoute: FILING_URL,
-          proCheckoutUrl: CHECKOUT_URL,
+          proCheckoutUrl: PRO_CHECKOUT_URL,
           wiseInvoiceUrl: base + "/pricing#wise-invoice-panel",
         },
         tools,
@@ -404,7 +401,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   ) {
     const requested = runStage(req);
     if (!requested) return;
-    // MCP clients can replay /api/sample without the workbench's X-Sample.
+    // MCP clients can replay /api/sample without the validator's X-Sample.
     const entity = register?.tables[ids[0]]?.[0]?.entityLei;
     const stage = entity?.startsWith("990000DORATEST")
       ? "sample_run"

@@ -1,6 +1,6 @@
 import {
   BILLING_CURRENCIES,
-  CHECKOUT_URL,
+  PRO_CHECKOUT_URL,
   FILING_URL,
   ADVISOR_URL,
 } from "./upgrade";
@@ -90,7 +90,7 @@ export function page(path: string, live: boolean, invoiceOnly = false) {
     checkoutUrl = FILING_URL;
   const filing = invoiceOnly ? "#wise-invoice-panel" : FILING_URL;
   const advisor = invoiceOnly ? "#wise-invoice-panel" : ADVISOR_URL;
-  const passLinks = `<div class="pass-links"><a class="primary-pass" href="${filing}" data-upgrade-cta="hero" data-upgrade-tier="pass199">2027 Filing Pass · $199 once ↗</a><a class="advisor-pass" href="${advisor}" data-upgrade-tier="advisor499">Advisor / Group · $499 once ↗</a></div>`;
+  const passLinks = `<div class="pass-links"><a class="primary-pass" href="${filing}" data-upgrade-cta="hero" data-upgrade-tier="pass199">2027 Filing Pass · $199 once for 1 LEI ↗</a><a class="advisor-pass" href="${advisor}" data-upgrade-tier="advisor499">Advisor / Group · $499 once ↗</a></div>`;
   const checkoutBanner = portal
     ? ""
     : `<section id="checkout-success-banner" class="banner-success" role="status" aria-live="polite" hidden><div><strong>Activate your ClearDORA license</strong><p>${path === "/pricing" ? "Check your Polar receipt email for your license key and enter it in the Polar license form below to unlock ZIP exports." : 'Check your Polar receipt email for your license key, then enter it on <a href="/pricing#license">Pricing</a> to unlock ZIP exports.'}</p></div><button type="button" id="checkout-success-dismiss" class="secondary">Dismiss</button></section>`;
@@ -109,7 +109,7 @@ export function page(path: string, live: boolean, invoiceOnly = false) {
 <output id="price-status" role="status"></output>
 </details></section>
 <section class="panel"><small>UP TO 10 LEIs</small><h2>Advisor / Group Pass</h2><p class="amount">$499 <span>one-time</span></p><p>For groups and client filings. Unlimited EBA 4.0 validations and xBRL-CSV ZIP exports for 12 months. No auto-renewal.</p><a class="advisor-pass" href="${advisor}" data-upgrade-tier="advisor499">Get the $499 Advisor Pass ↗</a></section></div>
-<section class="panel"><h2>Continuous API &amp; MCP access</h2><p>Pro · $149/month for unlimited entities and exports, 100 AI extractions and 10,000 hosted MCP calls per month.</p><a href="${invoiceOnly ? "#wise-invoice-panel" : CHECKOUT_URL}" data-upgrade-tier="pro">Subscribe to Pro ↗</a></section>
+<section class="panel"><h2>Continuous API &amp; MCP access</h2><p>Pro · $149/month for unlimited entities and exports, 100 AI extractions and 10,000 hosted MCP calls per month.</p><a href="${invoiceOnly ? "#wise-invoice-panel" : PRO_CHECKOUT_URL}" data-upgrade-tier="pro">Subscribe to Pro ↗</a></section>
 <section class="panel"><h2>Already purchased?</h2><form id="license"><label>Polar license<input type="password" required></label><button>Validate license</button><output id="notice"></output></form>${wiseInvoicePanel(invoiceOnly)}</section>`,
     "/docs": `<section class="panel"><h2>Prepare a register</h2><p>Load a fictional sample to inspect the JSON. Replace all sample values before use. Import one service per row with the <a href="/template.csv">CSV template</a>. The importer assumes standalone contracts, direct providers and signing parties. Review these assumptions and add assessments in JSON. AI results require human review.</p><h3>Reporting profile</h3><p>The 30 ClearDORA checks cover selected requirements. A green result means no blocking findings in this profile. Checks on structured input assume compiler-generated packaging. Dates use YYYY-MM-DD. Enter RTO and RPO in minutes. Exports round positive targets up to whole hours and preserve zero for undefined targets. ZIP imports convert hours to minutes. Compare spend in one currency. Sample service assignments are illustrative. Confirm service classifications, recovery units, supervisor and deadlines independently.</p><p>Exports use DORA010000, decimalsMonetary 0 and root-level META-INF and reports. The <a href="https://www.eba.europa.eu/activities/direct-supervision-and-oversight/digital-operational-resilience-act/preparation-dora-application">EBA sample</a> uses DORA010100, a wrapper directory and different precision. Check your portal before filing. The importer accepts eba_ZZ:S01–S19 and emits eba_TA codes. Use published branch and criticality members.</p><h3>API and MCP</h3><p>GET /api/sample returns the JSON for POST /api/validate and /api/compile. POST ZIP bytes to /api/validate-zip?filename=… . Connect your MCP client to https://cleardora.pistacks.com/mcp with optional Bearer license. <a href="/.well-known/mcp.json">Tool schemas</a></p></section>`,
     "/terms":
@@ -155,7 +155,7 @@ ${
 </div>`
     : ""
 }
-<div class="grid workbench">
+<div class="grid">
 <section class="panel"><h2>Register input</h2><label for="preset">Sample register</label><select id="preset" data-default="${local?.cc ?? (path.startsWith("/dnb") ? "1" : path.startsWith("/cbi") ? "IE" : path.startsWith("/cssf") ? "LU" : "0")}"><option value="0">Berlin Payment Institution · DE</option><option value="1">Amsterdam MiCA CASP · NL group</option><option value="3">Broken LEI and rank chain</option><option value="2">Broken spreadsheet draft</option><option value="zip">Empty header and BOM · ZIP</option><option value="IE">Dublin Payments · IE</option><option value="LU">Luxembourg Payments · LU</option><option value="FR">Paris Paiements · FR</option><option value="AT">Wien Zahlungsdienste · AT</option><option value="BE">Brussels Payments · BE</option></select>
 <div class="tabs"><button id="uploadTab" aria-pressed="true">Upload file</button><button id="pasteTab">Paste or edit</button><button id="vendorTab">Supplier link</button></div>
 <div id="upload"><label id="drop"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V3m-6 6 6-6 6 6M4 14v5q0 2 2 2h12q2 0 2-2v-5"/></svg><b>Drop a register here or <u>browse</u></b>ZIP, CSV or JSON · up to 8 MiB<input type="file" accept=".zip,.csv,.json" id="file"></label><a href="/template.csv" download>↓ Download CSV template</a></div>
@@ -164,7 +164,7 @@ ${
 <button id="run">Run verification →</button><output id="notice" role="status"></output></section>
 <section class="panel result"><div class="between"><h2>Verification results</h2><small id="source">SAMPLE</small></div><div id="summary" aria-live="polite"></div><div id="issues"></div><button id="repair" hidden>Restore the header, remove BOM &amp; recheck</button>
 <button id="compile" disabled>↓ Compile xBRL-CSV ZIP</button><label><input type="checkbox" id="publish"> Publish a public LEI badge on export</label><div id="download"></div>
-<div class="upsell" id="offer" hidden><p id="pitch"></p><p>Use your license as an API key. Each reporting LEI counts once, on first export.</p><div class="upsell-actions"><a id="upgrade" href="${checkoutUrl}" data-upgrade-cta="post_run_pro" data-upgrade-tier="pass199">2027 Filing Pass · $199 once ↗</a><a href="${advisor}" data-upgrade-tier="advisor499">Advisor / Group · $499 once ↗</a><a href="/pricing#license">Activate a license</a><span class="upsell-note">Instant Polar license key by email, or request a Wise B2B invoice below.</span></div>${wiseInvoicePanel()}</div></section></div>
+<div class="upsell" id="offer" hidden><p id="pitch"></p><p>Use your license as an API key. Each reporting LEI counts once, on first export.</p><div class="upsell-actions"><a id="upgrade" href="${checkoutUrl}" data-upgrade-cta="post_run_filing" data-upgrade-tier="pass199">2027 Filing Pass · $199 once for 1 LEI ↗</a><a href="${advisor}" data-upgrade-tier="advisor499">Advisor / Group · $499 once ↗</a><a href="/pricing#license">Activate a license</a><span class="upsell-note">Instant Polar license key by email, or request a Wise B2B invoice below.</span></div>${wiseInvoicePanel()}</div></section></div>
 <details class="panel"><summary>All 30 checks and reporting scope</summary><p id="baseline"></p><div id="checks"></div></details>`
 }
 ${

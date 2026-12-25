@@ -43,7 +43,7 @@ async function post(
 }
 const feedback = "/api/price-feedback";
 const email = "user@example.com";
-it("forwards only bounded Pro feedback with server timestamp", async () => {
+it("forwards only bounded Filing Pass feedback with server timestamp", async () => {
   const note = "I'd pay $49/month";
   const { response } = await post(feedback, {
     email,
@@ -62,7 +62,7 @@ it("forwards only bounded Pro feedback with server timestamp", async () => {
   });
   expect(JSON.parse(String(init?.body))).toEqual({
     app: "cleardora",
-    plan: "pro",
+    plan: "filing",
     email,
     note,
     targetPrice: "$49",
@@ -297,6 +297,9 @@ it("keeps the price disclosure outside checkout tracking and includes the retent
   const disclosure = html.match(
     /<details class="price-feedback">[\s\S]*?<\/details>/,
   )?.[0];
+  expect(html).toContain(
+    'Get the $199 Filing Pass ↗</a><details class="price-feedback">',
+  );
   expect(disclosure).toContain(
     "<summary>Need a lower price? Tell us what's fair.</summary>",
   );

@@ -344,6 +344,12 @@ it("tool list", async () => {
 it("shows checkout terms and license activation on every listed tool", async () => {
   const { tools: listed, _meta } = (await rpc("tools/list")).result;
   const { upgrade } = _meta;
+  expect(upgrade.checkoutUrl).toBe(
+    "https://cleardora.pistacks.com/checkout/filing-pass",
+  );
+  expect(JSON.stringify(listed)).not.toMatch(
+    /work\s*bench|deter\s*ministic|non[- ]summing|soc\s*rata|strictly\s+unbundled|evidence\s+graph|discrepancy\s+sheet|co[- ]pilot/i,
+  );
   for (const { name, description } of listed) {
     expect(description, name).toContain(
       "Free: 100 MCP calls/month for validation, LEI checks and schema lookup, no ZIP exports.",
@@ -721,7 +727,7 @@ it("surfaces MCP, server-card, Polar checkout, and Wise B2B upgrade URLs in /llm
   expect(body).toContain(
     "https://cleardora.pistacks.com/.well-known/mcp/server-card.json",
   );
-  expect(body).toContain("https://cleardora.pistacks.com/checkout/filing-pass");
+  expect(body.match(/\/checkout\/[a-z-]+/)?.[0]).toBe("/checkout/filing-pass");
   expect(body).toContain(
     "https://cleardora.pistacks.com/pricing#wise-invoice-panel",
   );
@@ -738,3 +744,17 @@ it("returns an inline-only ZIP for store: false", async () => {
   expect(result.base64).toBeTruthy();
   expect(result).not.toHaveProperty("downloadUrl");
 });
+
+it.each(["/", "/pricing", "/cbi-ireland-dora-register"])(
+  "leads with the single-LEI pass on %s",
+  async (path) => {
+    const html = await (await call(path)).text();
+    expect(
+      html.match(
+        /href="https:\/\/cleardora\.pistacks\.com\/checkout\/([^"]+)"/,
+      )?.[1],
+    ).toBe("filing-pass");
+    expect(html).toContain("/checkout/advisor-pass");
+    if (path === "/pricing") expect(html).toContain("/checkout/pro");
+  },
+);

@@ -86,7 +86,7 @@ if ($("wise-invoice-form")) {
         body: JSON.stringify({
           email: String(fd.get("email") || "").trim(),
           company: String(fd.get("company") || "").trim(),
-          plan: String(fd.get("plan") || "pro"),
+          plan: String(fd.get("plan") || "filing"),
           currency: String(fd.get("currency") || "EUR"),
           notes: String(fd.get("notes") || "").trim(),
           website: String(fd.get("website") || ""),
@@ -321,7 +321,7 @@ if ($("preset")) {
     );
     notice("");
   }
-  function offer(r, context, cta = "post_run_pro") {
+  function offer(r, context, cta = "post_run_filing") {
     const plan = r.proUpgrade;
     $("offer").hidden = !plan;
     if (!plan) return;
@@ -426,7 +426,7 @@ if ($("preset")) {
       offer(
         r,
         "ZIP built. Get unlimited exports for recurring filings.",
-        "post_export_pro",
+        "post_export_filing",
       );
       const a = document.createElement("a");
       a.href = r.downloadUrl;

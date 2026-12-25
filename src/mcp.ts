@@ -1,7 +1,7 @@
 import { sample } from "./samples";
 import registry from "../server.json";
 import {
-  CHECKOUT_URL,
+  PRO_CHECKOUT_URL,
   PRO_MONTHLY_USD,
   PRICING_URL,
   WISE_INVOICE_URL,
@@ -296,7 +296,7 @@ const pricing = [
   `${passes.plan} for ${passes.leiLimit} LEI: ${passes.filingPassUrl}`,
   `${advisor.plan} Pass ($${advisor.oneTimeUsd} once) for up to ${advisor.leiLimit} LEIs: ${advisor.url}`,
   `Both passes include unlimited register checks and ZIP exports for ${passes.months} months without auto-renewal. LEI checks and schema lookups share ${limits.free.monthlyMcpCalls} calls/month on either pass.`,
-  `Pro ($${PRO_MONTHLY_USD}/mo): ${limits.pro.monthlyMcpCalls.toLocaleString("en-US")} MCP calls/month and unlimited ZIP exports: ${CHECKOUT_URL}`,
+  `Pro ($${PRO_MONTHLY_USD}/mo): ${limits.pro.monthlyMcpCalls.toLocaleString("en-US")} MCP calls/month and unlimited ZIP exports: ${PRO_CHECKOUT_URL}`,
   `Wise B2B invoice: ${WISE_INVOICE_URL}`,
   "After payment, set the Authorization: Bearer <Polar license key> header on /mcp requests.",
 ].join("\n");

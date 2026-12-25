@@ -1,7 +1,7 @@
 import { ids } from "./templates";
 
 export const PRO_MONTHLY_USD = 149;
-export const CHECKOUT_URL = "https://cleardora.pistacks.com/checkout/pro";
+export const PRO_CHECKOUT_URL = "https://cleardora.pistacks.com/checkout/pro";
 export const FILING_URL = "https://cleardora.pistacks.com/checkout/filing-pass";
 export const ADVISOR_URL =
   "https://cleardora.pistacks.com/checkout/advisor-pass";
@@ -19,6 +19,7 @@ export const passes = {
   },
   months: 12,
   autoRenew: false,
+  pro: { monthlyUsd: PRO_MONTHLY_USD, url: PRO_CHECKOUT_URL },
 };
 export const PRICING_URL = "https://cleardora.pistacks.com/pricing";
 export const WISE_INVOICE_URL =
@@ -52,18 +53,15 @@ export function getPublicConfig(env: {
   POLAR_CHECKOUT_URL?: string;
   POLAR_PASS_199_URL?: string;
 }) {
-  const proCheckoutUrl = validatePolarCheckoutUrl(env.POLAR_CHECKOUT_URL)
-    ? CHECKOUT_URL
-    : null;
   return {
     ok: true as const,
     polarCheckoutUrl: validatePolarCheckoutUrl(env.POLAR_PASS_199_URL)
       ? FILING_URL
-      : proCheckoutUrl,
+      : null,
     checkout: {
-      pro: CHECKOUT_URL,
       filingPass: FILING_URL,
       advisorPass: ADVISOR_URL,
+      pro: PRO_CHECKOUT_URL,
     },
     currencies: [...BILLING_CURRENCIES],
     billing: {

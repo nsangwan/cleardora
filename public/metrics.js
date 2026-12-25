@@ -15,7 +15,15 @@
       body
         .text()
         .then((text) => {
-          if (JSON.parse(text).stage === "upgrade_click") return;
+          const { stage } = JSON.parse(text);
+          if (stage === "upgrade_click") return;
+          if (
+            stage === "pageview" &&
+            /playwright|puppeteer|selenium|phantomjs|python-requests|httpie/i.test(
+              navigator.userAgent,
+            )
+          )
+            return;
           post(text);
         })
         .catch(() => {});

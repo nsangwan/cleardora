@@ -32,15 +32,29 @@ afterEach(() => {
 });
 
 describe("GET /api/v1/config", () => {
-  it("returns tracked checkout URL and EU-first Wise currencies", async () => {
+  it("serves the Filing Pass route through the Worker", async () => {
     const res = await exports.default.fetch(
       "https://dora.pistacks.com/api/v1/config",
+    );
+    expect(res.status).toBe(200);
+    expect((await res.json<any>()).checkout.filingPass).toBe(
+      "https://cleardora.pistacks.com/checkout/filing-pass",
+    );
+  });
+
+  it("returns tracked checkout URL and EU-first Wise currencies", async () => {
+    const res = handleConfigRequest(
+      new Request("https://dora.pistacks.com/api/v1/config"),
+      {
+        POLAR_PASS_199_URL: "https://buy.polar.sh/annual",
+        POLAR_CHECKOUT_URL: "https://buy.polar.sh/monthly",
+      },
     );
     expect(res.status).toBe(200);
     const data = await res.json<any>();
     expect(data.ok).toBe(true);
     expect(data.polarCheckoutUrl).toBe(
-      "https://cleardora.pistacks.com/checkout/pro",
+      "https://cleardora.pistacks.com/checkout/filing-pass",
     );
     expect(data.checkout.pro).toBe(
       "https://cleardora.pistacks.com/checkout/pro",
@@ -64,7 +78,10 @@ describe("GET /api/v1/config", () => {
     ]) {
       const res = handleConfigRequest(
         new Request("https://dora.pistacks.com/api/v1/config"),
-        { POLAR_CHECKOUT_URL: bad },
+        {
+          POLAR_PASS_199_URL: bad,
+          POLAR_CHECKOUT_URL: "https://buy.polar.sh/monthly",
+        },
       );
       expect(res.status).toBe(200);
       const data = await res.json<any>();
@@ -408,7 +425,7 @@ describe("POST /api/v1/lead", () => {
 });
 
 describe("Conversion UI markers", () => {
-  it("renders ?checkout=success banner and Wise B2B invoice form on workbench and pricing", async () => {
+  it("renders ?checkout=success banner and Wise B2B invoice form on validator and pricing", async () => {
     for (const path of ["/", "/pricing"]) {
       const res = await exports.default.fetch(
         "https://dora.pistacks.com" + path,

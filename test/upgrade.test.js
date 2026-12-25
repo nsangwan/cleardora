@@ -41,6 +41,11 @@ it("leaves checkout counts to redirects and marks internal checkout links", asyn
   shared("upgrade_click");
   shared("pageview");
   await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  navigator.userAgent = "Mozilla/5.0 Selenium";
+  shared("pageview");
+  shared("sample_run");
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(post.mock.calls[1][1].body).stage).toBe("sample_run");
   expect(post.mock.calls[0][0]).toBe(beaconUrl);
   expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ stage: "pageview" });
 });
@@ -50,7 +55,7 @@ it("offers both passes and Wise B2B invoice in the result panel after verificati
     await exports.default.fetch("https://cleardora.pistacks.com/")
   ).text();
   expect(html).toContain(
-    'href="https://cleardora.pistacks.com/checkout/filing-pass" data-upgrade-cta="post_run_pro"',
+    'href="https://cleardora.pistacks.com/checkout/filing-pass" data-upgrade-cta="post_run_filing"',
   );
   expect(html).toContain("2027 Filing Pass · $199 once");
   expect(html).toContain("Advisor / Group · $499 once");
@@ -95,8 +100,11 @@ it("offers both passes and Wise B2B invoice in the result panel after verificati
       path.includes("/api/v1/config")
         ? {
             ok: true,
-            polarCheckoutUrl: "https://cleardora.pistacks.com/checkout/filing-pass",
-            checkout: { pro: "https://cleardora.pistacks.com/checkout/filing-pass" },
+            polarCheckoutUrl:
+              "https://cleardora.pistacks.com/checkout/filing-pass",
+            checkout: {
+              filingPass: "https://cleardora.pistacks.com/checkout/filing-pass",
+            },
             currencies: ["EUR", "GBP", "USD", "CAD"],
           }
         : path.includes("sample")
@@ -112,10 +120,10 @@ it("offers both passes and Wise B2B invoice in the result panel after verificati
   expect(node("upgrade").href).toBe(
     "https://cleardora.pistacks.com/checkout/filing-pass",
   );
-  expect(node("upgrade").dataset.upgradeCta).toBe("post_run_pro");
+  expect(node("upgrade").dataset.upgradeCta).toBe("post_run_filing");
   node("offer").hidden = true;
   await node("compile").onclick({ preventDefault() {} });
   expect(node("offer").hidden).toBe(false);
-  expect(node("upgrade").dataset.upgradeCta).toBe("post_export_pro");
+  expect(node("upgrade").dataset.upgradeCta).toBe("post_export_filing");
   expect(node("pitch").textContent).toContain("ZIP built");
 });

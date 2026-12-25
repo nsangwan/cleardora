@@ -395,7 +395,7 @@ export async function handleLeadRequest(
     );
   }
 
-  let plan: LeadPlan = "pro";
+  let plan: LeadPlan = "filing";
   const hasPlan = parsed.plan !== undefined && parsed.plan !== "";
   const hasTier = parsed.tier !== undefined && parsed.tier !== "";
   if (hasPlan || hasTier) {

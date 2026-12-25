@@ -26,6 +26,7 @@ export type OpsEventPayload =
         | "lead_intent";
       route: string;
       context?: string;
+      ipHash?: string;
     }
   | {
       app: string;
@@ -211,7 +212,7 @@ export function runStage(request: Request) {
 export function browserAgent(ua: string) {
   return (
     /^Mozilla\/5\.0 /i.test(ua) &&
-    !/bot|crawl|spider|slurp|bingpreview|headless|curl|wget|python-urllib|pistackverifier|lighthouse|gtmetrix|facebookexternalhit/i.test(
+    !/bot|crawl|spider|slurp|preview|playwright|puppeteer|selenium|phantomjs|python-requests|httpie|headless|curl|wget|python-urllib|pistackverifier|lighthouse|gtmetrix|facebookexternalhit/i.test(
       ua,
     )
   );
