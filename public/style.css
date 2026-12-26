@@ -30,6 +30,10 @@
   display: none !important;
 }
 
+details:not([open]) > :not(summary) {
+  display: none !important;
+}
+
 body {
   margin: 0;
   background: var(--bg);
