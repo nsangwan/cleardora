@@ -364,6 +364,10 @@ code {
   font-size: 14px;
 }
 
+.hero p + .primary-pass {
+  margin-top: 14px;
+}
+
 .primary-pass {
   background: var(--navy);
   color: #ffffff;
@@ -965,6 +969,7 @@ footer a {
     gap: 14px;
     flex-wrap: wrap;
   }
+  .brand + a[href="/"],
   .brand-sub,
   .prolink {
     display: none;

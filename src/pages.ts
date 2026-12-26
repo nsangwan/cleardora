@@ -82,6 +82,18 @@ const specimenCard = `<aside class="specimen" aria-label="EBA DORA Framework 4.0
 </div>
 <div class="specimen-foot"><span>15 EBA 4.0 Templates</span><span>Zero-Retention Pre-Flight (&lt;1s)</span></div>
 </aside>`;
+const priceFeedback = `<details class="price-feedback">
+<summary>Need a lower price? Tell us what's fair.</summary>
+<form id="price-feedback" aria-label="Price feedback" method="post" action="/api/price-feedback">
+<label for="price-email">Email</label>
+<input id="price-email" type="email" name="email" autocomplete="email" maxlength="254" pattern=".+@.+[.].+" required>
+<label for="price-note">What would you pay, or what was missing? (optional)</label>
+<input id="price-note" name="note" maxlength="1000">
+<button type="submit">Send feedback</button>
+</form>
+<output id="price-status" role="status"></output>
+</details>`;
+
 export function page(path: string, live: boolean, invoiceOnly = false) {
   const portal = path === "/supplier",
     title = routes[path] || "Secure supplier intake",
@@ -97,17 +109,7 @@ export function page(path: string, live: boolean, invoiceOnly = false) {
   const info: Record<string, string> = {
     [advisory]: `<section class="panel"><h2>Prepare 10–100 financial entity filings for Q1 2027</h2><p>EU DORA law firms, Big-4 advisory teams and RegTechs can embed ClearDORA checks in a client portal and keep their own review and sign-off process.</p><ol><li>Send each client register to <code>POST /api/validate</code> or call <code>validate_dora_roi</code> via <code>/mcp</code>. Route errors by template, row and field.</li><li>Collect missing ICT details with zero-login supplier links. Keep independent clients separate and consolidate entities within each reporting group.</li><li>After review, use <code>POST /api/compile</code> or <code>compile_dora_xbrl_csv</code> to build a 15-template ZIP. Return the package and SHA-256 digest to the client for filing.</li></ol><a href="/docs">Explore the REST and MCP tools →</a></section>
 <div class="grid"><section class="panel"><h2>Advisor / Group Pass</h2><p>Unlimited exports for up to 10 LEIs for 12 months. No auto-renewal.</p><a href="${advisor}" data-upgrade-cta="advisory" data-upgrade-tier="advisor499">Get the $499 pass →</a></section><section class="panel"><h2>Multi-entity advisory license</h2><p>Discuss white-label use, client volumes and access for your practice. Include your expected filing count and integration needs.</p><a href="mailto:hello@pistacks.com?subject=ClearDORA%20advisory%20license">Contact the advisory team →</a></section></div>`,
-    "/pricing": `<div class="grid plans"><section class="panel featured"><small>1 LEI</small><h2>2027 Filing Pass</h2><p class="amount">$199 <span>one-time</span></p><p>For one reporting entity. Unlimited EBA 4.0 validations and xBRL-CSV ZIP exports for 12 months. No auto-renewal.</p>${invoiceOnly ? "<p>Card checkout is unavailable. Request a Wise B2B invoice below.</p>" : `<a class="primary-pass" href="${filing}" data-upgrade-cta="pricing" data-upgrade-tier="pass199">Get the $199 Filing Pass ↗</a>`}<details class="price-feedback">
-<summary>Need a lower price? Tell us what's fair.</summary>
-<form id="price-feedback" aria-label="Price feedback" method="post" action="/api/price-feedback">
-<label for="price-email">Email</label>
-<input id="price-email" type="email" name="email" autocomplete="email" maxlength="254" pattern=".+@.+[.].+" required>
-<label for="price-note">What would you pay, or what was missing? (optional)</label>
-<input id="price-note" name="note" maxlength="1000">
-<button type="submit">Send feedback</button>
-</form>
-<output id="price-status" role="status"></output>
-</details></section>
+    "/pricing": `<div class="grid plans"><section class="panel featured"><small>1 LEI</small><h2>2027 Filing Pass</h2><p class="amount">$199 <span>one-time</span></p><p>For one reporting entity. Unlimited EBA 4.0 validations and xBRL-CSV ZIP exports for 12 months. No auto-renewal.</p>${invoiceOnly ? "<p>Card checkout is unavailable. Request a Wise B2B invoice below.</p>" : `<a class="primary-pass" href="${filing}" data-upgrade-cta="pricing" data-upgrade-tier="pass199">Get the $199 Filing Pass ↗</a>`}${priceFeedback}</section>
 <section class="panel"><small>UP TO 10 LEIs</small><h2>Advisor / Group Pass</h2><p class="amount">$499 <span>one-time</span></p><p>For groups and client filings. Unlimited EBA 4.0 validations and xBRL-CSV ZIP exports for 12 months. No auto-renewal.</p><a class="advisor-pass" href="${advisor}" data-upgrade-tier="advisor499">Get the $499 Advisor Pass ↗</a></section></div>
 <section class="panel"><h2>Continuous API &amp; MCP access</h2><p>Pro · $149/month for unlimited entities and exports, 100 AI extractions and 10,000 hosted MCP calls per month.</p><a href="${invoiceOnly ? "#wise-invoice-panel" : PRO_CHECKOUT_URL}" data-upgrade-tier="pro">Subscribe to Pro ↗</a></section>
 <section class="panel"><h2>Already purchased?</h2><form id="license"><label>Polar license<input type="password" required></label><button>Validate license</button><output id="notice"></output></form>${wiseInvoicePanel(invoiceOnly)}</section>`,
@@ -128,10 +130,10 @@ export function page(path: string, live: boolean, invoiceOnly = false) {
     "/privacy":
       '<section class="panel">We retain order-specific hashes of reporting LEIs on pass exports. Cloudflare processes registers and stores compiled ZIPs for 24 hours by default. Anyone with the download link can read that package. Opening the Filing Engineer creates a cookie-authenticated session that stores your register and chat history until you click Start fresh or request deletion. Optional GLEIF lookups query the public GLEIF API using only an LEI or legal name. Supplier invitations save the register and supplier answers until replaced or deleted, and links expire after seven days. The workspace key and license stay in this browser session. Polar validates configured licenses. Usage limits use hashed network or license identifiers. Analytics and error services receive events and rule messages. Optional badges publicly associate an LEI with a self-submitted preflight result. Contact hello@pistacks.com for deletion.</section>',
   };
-  const showSpecimen = !portal && !info[path] && path !== "/pricing";
+  const showSpecimen = !portal && !info[path] && path !== "/" && path !== "/pricing";
   const heading =
     path === "/"
-      ? "Catch EBA 4.0 xBRL-CSV & LEI faults before your NCA portal rejects the RoI ZIP."
+      ? "Check your DORA register before filing"
       : title;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} | ClearDORA</title><meta name="description" content="${title}. Check 15 RoI templates, verify LEIs and prepare an EBA 4.0 xBRL-CSV ZIP.">${portal ? '<meta name="robots" content="noindex,nofollow">' : '<link rel="canonical" href="' + base + path + '">'}<link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css"><script defer src="/metrics.js"></script>${live ? '<script defer src="https://ops.pistacks.com/beacon.js" data-app="cleardora"></script>' : ""}<script defer src="/app.js"></script></head><body><header class="site-header"><nav><a class="brand" href="/"><img src="/logo.png" width="32" height="32" alt=""><span class="brand-copy"><span class="brand-name">ClearDORA</span><span class="brand-sub">Reg. (EU) 2022/2554 · EBA 4.0 RoI Dossier</span></span></a>${portal ? "" : '<a href="/">Verifier</a><a href="/lei-mod97-checksum-validator">LEI check</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a class="prolink" href="' + (invoiceOnly ? "#wise-invoice-panel" : "/checkout/filing-pass") + '" data-upgrade-cta="nav" data-upgrade-tier="pass199">Filing Pass · $199 ↗</a>'}</nav></header><main>${checkoutBanner}${
     portal
@@ -140,21 +142,15 @@ export function page(path: string, live: boolean, invoiceOnly = false) {
 <h2>What stopped you at checkout?</h2>
 <div class="choices"><button data-reason="price">Price</button><button data-reason="approval">Need team approval</button><button data-reason="feature">Missing feature</button><button data-reason="testing">Just testing</button><button id="skip-exit">Skip</button></div>
 <output role="status"></output></section>`
-  }<div class="hero${showSpecimen ? " hero-dossier" : ""}"><div><small>EU DORA REG. (EU) 2022/2554 · EBA FRAMEWORK 4.0</small><h1>${heading}</h1>${path === "/pricing" ? '<p><a href="/#drop">Validate your ZIP or CSV free →</a> Pay only to export. Each reporting LEI counts once, on its first export.</p>' : portal || info[path] ? "" : `<p>${local ? local.intro : "An omitted empty-table CSV (Rule 808), an Excel UTF-8 BOM on b_02.03.csv, or a broken Rank 3 ICT subcontractor chain triggers an immediate BaFin MVP, CSSF, ACPR OneGate, or CBI portal rejection. Run all 30 zero-retention EBA 4.0 checks free in under 1 second."} <strong>Pay $199 once only when you export the 15-template xBRL-CSV ZIP.</strong></p><a id="jump" class="jump" href="#drop">Validate your ZIP or CSV free ↓</a>${passLinks}<div class="terms">1 LEI ($199) or up to 10 LEIs ($499 Advisor) · Unlimited checks &amp; exports for 12 months · Zero auto-renewal</div>`}</div>${showSpecimen ? specimenCard : ""}</div>
+  }<div class="hero${showSpecimen ? " hero-dossier" : ""}"><div><small>EU DORA REG. (EU) 2022/2554 · EBA FRAMEWORK 4.0</small><h1>${heading}</h1>${path === "/" ? `<p>Upload your register for 30 free checks. Fix any errors, then export the 15-template xBRL-CSV ZIP.</p>
+<a class="primary-pass" href="${filing}" data-upgrade-cta="hero" data-upgrade-tier="pass199">Get the annual Filing Pass · $199 once ↗</a>
+<div class="terms">1 LEI · 12 months of exports · No auto-renewal</div>
+${priceFeedback}` : path === "/pricing" ? '<p><a href="/#drop">Validate your ZIP or CSV free →</a> Pay only to export. Each reporting LEI counts once, on its first export.</p>' : portal || info[path] ? "" : `<p>${local ? local.intro : "An omitted empty-table CSV (Rule 808), an Excel UTF-8 BOM on b_02.03.csv, or a broken Rank 3 ICT subcontractor chain triggers an immediate BaFin MVP, CSSF, ACPR OneGate, or CBI portal rejection. Run all 30 zero-retention EBA 4.0 checks free in under 1 second."} <strong>Pay $199 once only when you export the 15-template xBRL-CSV ZIP.</strong></p><a id="jump" class="jump" href="#drop">Validate your ZIP or CSV free ↓</a>${passLinks}<div class="terms">1 LEI ($199) or up to 10 LEIs ($499 Advisor) · Unlimited checks &amp; exports for 12 months · Zero auto-renewal</div>`}</div>${showSpecimen ? specimenCard : ""}</div>
 ${
   portal
     ? supplier
     : info[path] ||
       `${lei ? '<section class="panel"><label>Legal Entity Identifier<input id="lei" maxlength="20"></label><output id="checksum"></output></section>' : ""}
-${
-  path === "/"
-    ? `<div class="examples" role="group" aria-label="Run a live example">
-<button data-example="1">Valid multi-entity financial group<span>15 templates · EBA 4.0 ready</span></button>
-<button data-example="3">Broken LEI &amp; subcontractor chain<span>MOD 97-10 · b_05.02 rank errors</span></button>
-<button data-example="zip">Empty-table header &amp; UTF-8 BOM<span>Fix Rule 808 and recheck the ZIP</span></button>
-</div>`
-    : ""
-}
 <div class="grid">
 <section class="panel"><h2>Register input</h2><label for="preset">Sample register</label><select id="preset" data-default="${local?.cc ?? (path.startsWith("/dnb") ? "1" : path.startsWith("/cbi") ? "IE" : path.startsWith("/cssf") ? "LU" : "0")}"><option value="0">Berlin Payment Institution · DE</option><option value="1">Amsterdam MiCA CASP · NL group</option><option value="3">Broken LEI and rank chain</option><option value="2">Broken spreadsheet draft</option><option value="zip">Empty header and BOM · ZIP</option><option value="IE">Dublin Payments · IE</option><option value="LU">Luxembourg Payments · LU</option><option value="FR">Paris Paiements · FR</option><option value="AT">Wien Zahlungsdienste · AT</option><option value="BE">Brussels Payments · BE</option></select>
 <div class="tabs"><button id="uploadTab" aria-pressed="true">Upload file</button><button id="pasteTab">Paste or edit</button><button id="vendorTab">Supplier link</button></div>
@@ -166,6 +162,15 @@ ${
 <button id="compile" disabled>↓ Compile xBRL-CSV ZIP</button><label><input type="checkbox" id="publish"> Publish a public LEI badge on export</label><div id="download"></div>
 <div class="deliverables-row" id="deliverables" hidden><button type="button" id="dlWorkbook" class="secondary">↓ Readiness Workbook (.xlsx)</button><button type="button" id="dlChasePack" class="secondary">↓ Vendor Chase Pack (.md)</button><button type="button" id="dlReviewRecord" class="secondary">↓ Pre-Filing Review Record (.html)</button></div>
 <div class="upsell" id="offer" hidden><p id="pitch"></p><p>Use your license as an API key. Each reporting LEI counts once, on first export.</p><div class="upsell-actions"><a id="upgrade" href="${checkoutUrl}" data-upgrade-cta="post_run_filing" data-upgrade-tier="pass199">2027 Filing Pass · $199 once for 1 LEI ↗</a><a href="${advisor}" data-upgrade-tier="advisor499">Advisor / Group · $499 once ↗</a><a href="/pricing#license">Activate a license</a><span class="upsell-note">Instant Polar license key by email, or request a Wise B2B invoice below.</span></div>${wiseInvoicePanel()}</div></section></div>
+${
+  path === "/"
+    ? `<div class="examples" role="group" aria-label="Run a live example">
+<button data-example="1">Valid multi-entity financial group<span>15 templates · EBA 4.0 ready</span></button>
+<button data-example="3">Broken LEI &amp; subcontractor chain<span>MOD 97-10 · b_05.02 rank errors</span></button>
+<button data-example="zip">Empty-table header &amp; UTF-8 BOM<span>Fix Rule 808 and recheck the ZIP</span></button>
+</div>`
+    : ""
+}
 <section id="chatPanel" class="panel chat-panel" hidden><div id="dora-chat-mount"></div></section>
 <details class="panel"><summary>All 30 checks and reporting scope</summary><p id="baseline"></p><div id="checks"></div></details>`
 }

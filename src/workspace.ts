@@ -26,6 +26,22 @@ export type Supplier = {
 };
 type Outcome = { error: string; status: number } | { ok: true };
 export class DoraWorkspaceDO extends DurableObject<Env> {
+  // A response cookie cannot suppress parallel requests already in flight.
+  // Hold only the telemetry decision, never the redirect. Keep hashes in memory only.
+  private pendingPlans = new Map<string, string>();
+  async isolatedCheckout(actor: string, route: string) {
+    const pending = this.pendingPlans.get(actor);
+    if (pending !== undefined) {
+      if (pending !== route) this.pendingPlans.set(actor, "");
+      return false;
+    }
+    this.pendingPlans.set(actor, route);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const isolated = this.pendingPlans.get(actor) === route;
+    this.pendingPlans.delete(actor);
+    return isolated;
+  }
+
   private sql = this.ctx.storage.sql;
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);

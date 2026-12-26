@@ -41,7 +41,7 @@ import { mcpMetadata, mcp, versions, serverInfo, tools } from "./mcp";
 import { routes, page, badge, base } from "./pages";
 import {
   browserAgent,
-  synthetic,
+  skipTelemetry,
   runStage,
   mcpClientName,
   emitOps,
@@ -204,7 +204,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     const ip = h.get("cf-connecting-ip");
     if (
       req.method === "GET" &&
-      !synthetic(req) &&
+      !skipTelemetry(req) &&
       h.get("x-preview") !== "1" &&
       browserAgent(h.get("user-agent") ?? "") &&
       (site === "same-origin" ||
@@ -224,13 +224,23 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         "Set-Cookie",
         "__Host-cd_checkout=1; Max-Age=30; Path=/; Secure; HttpOnly; SameSite=Lax",
       );
-      emitOps(ctx, req, {
-        app,
-        kind: "funnel",
-        stage: "upgrade_click",
-        ipHash: hash(app + ":" + ip).slice(0, 16),
-        route,
-      });
+      const ipHash = hash(app + ":" + ip).slice(0, 16);
+      const actor = hash(ipHash + ":" + h.get("user-agent"));
+      ctx.waitUntil(
+        env.DORA_DO.getByName("checkout-window")
+          .isolatedCheckout(actor, route)
+          .then((isolated) => {
+            if (isolated)
+              emitOps(ctx, req, {
+                app,
+                kind: "funnel",
+                stage: "upgrade_click",
+                ipHash,
+                route,
+              });
+          })
+          .catch(() => {}),
+      );
     }
     return new Response(null, { status: 307, headers });
   }

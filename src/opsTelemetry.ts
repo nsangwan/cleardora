@@ -239,7 +239,7 @@ async function reportSentryEvent(
 }
 
 export function runStage(request: Request) {
-  if (synthetic(request) || request.headers.get("x-preview") === "1")
+  if (skipTelemetry(request) || request.headers.get("x-preview") === "1")
     return null;
   return request.headers.get("x-sample") === "1" ? "sample_run" : "real_run";
 }
@@ -247,9 +247,19 @@ export function runStage(request: Request) {
 export function browserAgent(ua: string) {
   return (
     /^Mozilla\/5\.0 /i.test(ua) &&
-    !/bot|crawl|spider|slurp|preview|prefetch|prerender|playwright|puppeteer|selenium|phantomjs|python-requests|httpie|headless|curl|wget|python-urllib|pistackverifier|lighthouse|gtmetrix|facebookexternalhit/i.test(
+    !/bot|crawl|spider|slurp|preview|prefetch|prerender|qa-audit|playwright|puppeteer|selenium|phantomjs|python-requests|httpie|headless|curl|wget|python-urllib|pistackverifier|lighthouse|gtmetrix|facebookexternalhit/i.test(
       ua,
     )
+  );
+}
+
+export function skipTelemetry(request: Request) {
+  const url = new URL(request.url);
+  return (
+    // Wrangler can rewrite a local HTTP preview to the first custom domain.
+    url.protocol !== "https:" ||
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+    synthetic(request)
   );
 }
 
@@ -265,7 +275,7 @@ export function synthetic(request: Request) {
 }
 
 export function shouldSkipOpsFetch(request?: Request): boolean {
-  if (request && synthetic(request)) {
+  if (request && skipTelemetry(request)) {
     return true;
   }
   const metaEnv = (

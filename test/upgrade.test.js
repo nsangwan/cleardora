@@ -50,6 +50,16 @@ it("leaves checkout counts to redirects and marks internal checkout links", asyn
   expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ stage: "pageview" });
 });
 
+it("puts the annual pass and one collapsed feedback form before the upload and examples", async () => {
+  const html = await (
+    await exports.default.fetch("https://cleardora.pistacks.com/")
+  ).text();
+  expect(html.match(/id="price-feedback"/g)).toHaveLength(1);
+  expect(html).toMatch(
+    /checkout\/filing-pass" data-upgrade-cta="hero"[^>]+>[^<]+\$199 once[^<]*<\/a>[\s\S]*?<details class="price-feedback">[\s\S]*?id="drop"[\s\S]*?class="examples"/,
+  );
+});
+
 it("offers both passes and Wise B2B invoice in the result panel after verification and compilation", async () => {
   const html = await (
     await exports.default.fetch("https://cleardora.pistacks.com/")

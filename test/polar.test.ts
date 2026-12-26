@@ -1,4 +1,7 @@
-import { createExecutionContext } from "cloudflare:test";
+import {
+  createExecutionContext,
+  waitOnExecutionContext,
+} from "cloudflare:test";
 import { sample } from "../src/samples";
 import * as ops from "../src/opsTelemetry";
 import worker from "../src/index";
@@ -7,7 +10,7 @@ import { env, exports } from "cloudflare:workers";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { createHmac, randomBytes } from "node:crypto";
 import { polarWebhook } from "../src/polar";
-import { hash } from "../src/compiler";
+import { compile, hash } from "../src/compiler";
 
 const url = "https://cleardora.pistacks.com/api/webhooks/polar";
 const key = randomBytes(32);
@@ -353,6 +356,12 @@ it("enforces signed revocation across both license checks, REST and MCP exports 
   }
 });
 
+it("blocks unmocked outbound traffic even after fetch mocks are restored", async () => {
+  const response = await fetch("https://telemetry.invalid/v1/ingest");
+  expect(response.status).toBe(503);
+  expect(await response.text()).toBe("Test network disabled");
+});
+
 it("still expires ZIP objects without contacting Ops", async () => {
   const zip = env.DORA_DO.getByName("zip:" + crypto.randomUUID());
   const fetch = vi.fn();
@@ -448,6 +457,13 @@ function checkoutReference(res: Response, target: string) {
   return ids[0];
 }
 
+async function checkout(req: Request, bindings = env) {
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(req, bindings, ctx);
+  await waitOnExecutionContext(ctx);
+  return response;
+}
+
 it("counts only activated checkout navigations and suppresses rapid repeats", async () => {
   const spy = vi.spyOn(ops, "emitOps");
   const redirect = async (
@@ -455,10 +471,8 @@ it("counts only activated checkout navigations and suppresses rapid repeats", as
     path = "/checkout/pro",
     method = "GET",
   ) => {
-    const res = await worker.fetch(
+    const res = await checkout(
       new Request(new URL(path, url), { headers, method }),
-      env,
-      createExecutionContext(),
     );
     checkoutReference(res, env.POLAR_CHECKOUT_URL);
     expect(res.headers.get("Cache-Control")).toContain("no-store");
@@ -512,6 +526,7 @@ it("counts only activated checkout navigations and suppresses rapid repeats", as
     { "user-agent": "Mozilla/5.0 (ExampleBot)" },
     { "user-agent": "curl/8.0" },
     { "user-agent": "Mozilla/5.0 Playwright" },
+    { "user-agent": "Mozilla/5.0 qa-audit.mjs" },
     { "x-preview": "1" },
     { "sec-purpose": "prefetch" },
     { purpose: "prefetch", "sec-purpose": "other" },
@@ -570,6 +585,20 @@ it("serves the Wise form or a machine-readable 503 when Polar is missing", async
     });
   }
 });
+
+it.each(["http://cleardora.pistacks.com", "https://localhost:5215"])(
+  "excludes Wrangler previews on %s from checkout and upload telemetry",
+  async (origin) => {
+    const spy = vi.spyOn(ops, "emitOps");
+    const res = await checkout(
+      new Request(origin + "/checkout/pro", { headers: navigation }),
+    );
+    checkoutReference(res, env.POLAR_CHECKOUT_URL);
+    expect(res.headers.has("set-cookie")).toBe(false);
+    expect(ops.runStage(new Request(origin + "/api/ingest"))).toBeNull();
+    expect(spy).not.toHaveBeenCalled();
+  },
+);
 
 it("excludes automated previews, internal runs and empty samples", async () => {
   const spy = vi.spyOn(ops, "emitOps");
@@ -790,6 +819,47 @@ it("distinguishes sample replays, failed runs and successful own registers with 
   ).toEqual(["sample_run", "real_run", "real_run", "own_data_success"]);
 });
 
+it.each(["validate", "validate-zip", "extract", "ingest"])(
+  "attributes sample replay and verified own data on /api/%s",
+  async (endpoint) => {
+    const spy = vi.spyOn(ops, "emitOps");
+    for (const own of [false, true]) {
+      const example = JSON.stringify(sample());
+      const data = own
+        ? example.replaceAll("990000DORATEST000133", "5493001KJTIIGC8Y1R12")
+        : example;
+      const route = "/api/" + endpoint;
+      const form = new FormData();
+      form.append("file", new Blob([data]), "register.json");
+      const response = await worker.fetch(
+        new Request(new URL(route, url), {
+          method: "POST",
+          ...(endpoint === "ingest"
+            ? { body: form }
+            : {
+                headers: { "Content-Type": "application/json" },
+                body:
+                  endpoint === "validate-zip"
+                    ? JSON.stringify(compile(JSON.parse(data)))
+                    : endpoint === "extract"
+                      ? JSON.stringify({ text: data })
+                      : data,
+              }),
+        }),
+        env,
+        createExecutionContext(),
+      );
+      expect((await response.json<any>()).valid).toBe(true);
+      expect(spy.mock.calls.map(([, , event]) => event)).toEqual(
+        (own ? ["real_run", "own_data_success"] : ["sample_run"]).map((stage) =>
+          expect.objectContaining({ kind: "funnel", route, stage }),
+        ),
+      );
+      spy.mockClear();
+    }
+  },
+);
+
 const passEnv = {
   ...env,
   POLAR_WEBHOOK_SECRET: bindings.POLAR_WEBHOOK_SECRET,
@@ -929,14 +999,29 @@ it.each([1, 10] as const)(
     expect(await expired.passAccess()).toBe(false);
   },
 );
+it("suppresses simultaneous plan sweeps while keeping independent redirects", async () => {
+  const spy = vi.spyOn(ops, "emitOps");
+  const responses = await Promise.all(
+    ["filing-pass", "advisor-pass"].map((name) =>
+      checkout(
+        new Request(new URL("/checkout/" + name, url), { headers: navigation }),
+        passEnv,
+      ),
+    ),
+  );
+  expect(checkoutReference(responses[0], passEnv.POLAR_PASS_199_URL)).not.toBe(
+    checkoutReference(responses[1], passEnv.POLAR_ADVISOR_499_URL),
+  );
+  expect(spy).not.toHaveBeenCalled();
+});
+
 it.each(["filing-pass", "advisor-pass"])(
   "tracks activated %s only once and strips referrers",
   async (name) => {
     const get = (headers: Record<string, string>) =>
-      worker.fetch(
+      checkout(
         new Request(new URL("/checkout/" + name, url), { headers }),
         passEnv,
-        createExecutionContext(),
       );
     expect((await get({})).headers.has("set-cookie")).toBe(false);
     const spy = vi.spyOn(ops, "emitOps");
@@ -990,12 +1075,11 @@ it("issues fresh Polar references and resolves checkout aliases before tracking"
       "/api" + route,
       "/api" + route + "/",
     ]) {
-      const res = await worker.fetch(
+      const res = await checkout(
         new Request(new URL(path + "?reference_id=caller", url), {
           headers: navigation,
         }),
         bindings,
-        createExecutionContext(),
       );
       references.add(checkoutReference(res, target));
       expect(spy).toHaveBeenCalledTimes(1);
@@ -1007,4 +1091,4 @@ it("issues fresh Polar references and resolves checkout aliases before tracking"
     }
   }
   expect(references.size).toBe(12);
-});
+}, 10000);
