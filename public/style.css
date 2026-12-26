@@ -576,6 +576,8 @@ textarea {
   border-radius: 3px;
   color: var(--navy);
   margin-bottom: 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .score {

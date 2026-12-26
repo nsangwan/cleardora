@@ -51,8 +51,8 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 const QUICK_PROMPTS = [
-  "Review blocking errors and suggest verified fixes",
-  "Check missing or invalid provider LEIs",
+  "Diagnose blocking errors & list required evidence",
+  "Check which providers are missing valid LEIs",
   "Map free-text ICT services to EBA S01–S19 codes",
   "Summarize critical function and exit-plan gaps",
 ];

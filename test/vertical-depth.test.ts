@@ -518,9 +518,9 @@ describe("Codex R1 regression suite: routed history, provenance, patching, ident
     const execXml = new TextDecoder().decode(unzipSync(wb)["xl/worksheets/sheet1.xml"]);
     expect(execXml).toContain("consolidated total suppressed");
 
-    // Review record with 150 findings explicitly discloses omission count
+    // Review record with >500 findings explicitly discloses omission count (while 105-finding registers show ALL 105!)
     const big = normalize(JSON.parse(JSON.stringify(sample(0, "DE"))));
-    for (let i = 4; i <= 160; i++) {
+    for (let i = 4; i <= 520; i++) {
       big.tables["b_02.01"].push({
         contractRef: `ICT-${i}`,
         arrangementType: "eba_CO:x1",
@@ -531,6 +531,6 @@ describe("Codex R1 regression suite: routed history, provenance, patching, ident
     }
     const bigV = verify(big);
     const html = buildInternalReviewRecord(big, bigV);
-    expect(html).toMatch(/showing first 100, \d+ omitted/);
+    expect(html).toMatch(/showing first 500, \d+ omitted/);
   });
 });

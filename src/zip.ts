@@ -59,13 +59,40 @@ export function validateZip(bytes: Uint8Array, filename: string) {
           ),
       )
     ) {
-      const fbIssue = issue(
-        2,
-        "ZIP",
-        "documentInfo",
-        "This is a feedback archive, not a register.",
-        "Upload the original xBRL-CSV reporting package.",
-      );
+      const statusFile = paths.find((p) => /(^|\/)instance-status\.csv$/.test(p))!;
+      const detailFile = statusFile.replace(/instance-status\.csv$/, "detailed-feedback.csv");
+      let nokSummary = "This is a feedback archive, not a register.";
+      let nokDetail = "Upload the original xBRL-CSV reporting package.";
+      try {
+        const statusText = decode(raw[statusFile]);
+        const detailText = decode(raw[detailFile]);
+        const statusRows = parse(statusText, { relax_column_count: true, skip_empty_lines: true }) as string[][];
+        const detailRows = parse(detailText, { relax_column_count: true, skip_empty_lines: true }) as string[][];
+        const statusKv = Object.fromEntries(
+          statusRows.filter((row) => row.length >= 2).map((row) => [row[0].trim().toLowerCase(), row[1].trim()]),
+        );
+        const statusVal = statusKv["status"] || statusKv["instance status"] || "NOK";
+        const fileVal = statusKv["file name"] || statusKv["filename"] || "";
+        const dHead = (detailRows[0] ?? []).map((h) => h.trim().toLowerCase());
+        const dRow = detailRows[1] ?? [];
+        const codeIdx = dHead.findIndex((h) => h.includes("code") || h.includes("rule") || h.includes("id"));
+        const msgIdx = dHead.findIndex((h) => h.includes("message") || h.includes("description") || h.includes("detail") || h.includes("reason"));
+        const codeVal = codeIdx >= 0 ? (dRow[codeIdx] ?? "").trim() : "";
+        const msgVal = msgIdx >= 0 ? (dRow[msgIdx] ?? "").trim() : dRow.join(" · ").trim();
+        const parts = [
+          `This is a feedback archive (${statusVal})`,
+          codeVal ? `code ${codeVal}` : "",
+          msgVal,
+          fileVal ? `received file: ${fileVal}` : "",
+        ].filter(Boolean);
+        if (parts.length > 1) {
+          nokSummary = parts.join(" — ");
+          nokDetail = "Fix the reported NCA rejection on the original xBRL-CSV reporting package, then re-upload that package.";
+        }
+      } catch {
+        // Keep default feedback archive message if CSV parsing fails
+      }
+      const fbIssue = issue(2, "ZIP", "documentInfo", nokSummary, nokDetail);
       return {
         register: r,
         archiveProblems: [fbIssue],

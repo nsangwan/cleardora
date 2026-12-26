@@ -588,6 +588,26 @@ export class DoraAgent extends AIChatAgent<Env, DoraAgentUiState> {
     const ai = createAI({ binding: this.env.AI });
     const model = ai("@cf/meta/llama-3.3-70b-instruct-fp8-fast");
 
+    // Collect grounded evidence strings supplied by the user or verified GLEIF lookups in this turn/history
+    const userCorpus = this.messages
+      .filter((m) => m.role === "user")
+      .flatMap((m) =>
+        (m.parts ?? [])
+          .filter((p: any) => p.type === "text" && typeof p.text === "string")
+          .map((p: any) => p.text as string),
+      )
+      .join("\n")
+      .toLowerCase();
+    const verifiedGleifIds = new Set<string>();
+    const isGroundedInUserOrGleif = (val: string) => {
+      const clean = val.trim();
+      if (!clean) return true;
+      return (
+        verifiedGleifIds.has(clean.toUpperCase()) ||
+        userCorpus.includes(clean.toLowerCase())
+      );
+    };
+
     const tools = {
       inspect_register_gaps: tool({
         description:
@@ -688,16 +708,17 @@ export class DoraAgent extends AIChatAgent<Env, DoraAgentUiState> {
             }
             const json = (await resp.json()) as any;
             const records = Array.isArray(json.data) ? json.data : json.data ? [json.data] : [];
-            return {
-              localCheck,
-              candidates: records.slice(0, 5).map((r: any) => ({
+            const candidates = records.slice(0, 5).map((r: any) => {
+              if (typeof r.id === "string") verifiedGleifIds.add(r.id.toUpperCase());
+              return {
                 lei: r.id,
                 legalName: r.attributes?.entity?.legalName?.name ?? "",
                 country: r.attributes?.entity?.legalAddress?.country ?? "",
                 registrationStatus: r.attributes?.registration?.status ?? "",
                 entityStatus: r.attributes?.entity?.status ?? "",
-              })),
-            };
+              };
+            });
+            return { localCheck, candidates };
           } catch {
             return {
               localCheck,
@@ -734,6 +755,52 @@ export class DoraAgent extends AIChatAgent<Env, DoraAgentUiState> {
         execute: async ({ title, rationale, operations }) => {
           const reg = this.loadRegisterChunked();
           if (!reg) return { error: "No active register loaded." };
+
+          // Hard server-side anti-hallucination gate: reject invalid LEIs or ungrounded institutional/identity facts
+          for (const op of operations) {
+            if (op.op === "update_maintaining_entity") {
+              if (op.entityLei) {
+                const chk = validateCanonicalLei(op.entityLei.trim().toUpperCase());
+                if (!chk.valid) {
+                  return {
+                    error: `Rejected: entityLei "${op.entityLei}" fails ISO 17442 MOD 97-10 checksum. Never invent LEIs — ask the user for the verified LEI.`,
+                  };
+                }
+                if (!isGroundedInUserOrGleif(op.entityLei)) {
+                  return {
+                    error: `Rejected: entityLei "${op.entityLei}" was not supplied by the user or verified via GLEIF. Ask the user to provide it.`,
+                  };
+                }
+              }
+              if (op.totalAssets && !isGroundedInUserOrGleif(op.totalAssets)) {
+                return {
+                  error: `Rejected: totalAssets "${op.totalAssets}" was not supplied by the user. Never fabricate financial figures.`,
+                };
+              }
+              if (op.name && !isGroundedInUserOrGleif(op.name)) {
+                return {
+                  error: `Rejected: entity name "${op.name}" was not supplied by the user. Ask the user for the legal entity name.`,
+                };
+              }
+            }
+            if (op.op === "update_provider_identity") {
+              const idType = op.newIdType || "eba_qCO:qx2000";
+              if (idType === "eba_qCO:qx2000") {
+                const chk = validateCanonicalLei(op.newProviderId.trim().toUpperCase());
+                if (!chk.valid) {
+                  return {
+                    error: `Rejected: provider LEI "${op.newProviderId}" fails ISO 17442 MOD 97-10 checksum. Never invent LEIs — ask the user or send a vendor chase request.`,
+                  };
+                }
+              }
+              if (!isGroundedInUserOrGleif(op.newProviderId)) {
+                return {
+                  error: `Rejected: provider ID "${op.newProviderId}" was not supplied by the user or verified via GLEIF. Ask the user to confirm or use the Vendor Chase Pack.`,
+                };
+              }
+            }
+          }
+
           const revision = this.getMeta<number>("revision") ?? 1;
           const digest = canonicalRegisterDigest(reg);
           const archiveFindings = this.getMeta<Issue[]>("archiveFindings") ?? [];

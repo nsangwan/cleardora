@@ -603,10 +603,10 @@ export function buildInternalReviewRecord(
     .join("");
 
   const totalFindingsCount = v.totalErrors + v.totalWarnings;
-  const shownCount = Math.min(100, v.errors.length + v.warnings.length);
+  const allReturned = [...v.errors, ...v.warnings];
+  const shownCount = allReturned.length;
   const omittedCount = Math.max(0, totalFindingsCount - shownCount);
-  const exceptionRows = [...v.errors, ...v.warnings]
-    .slice(0, 100)
+  const exceptionRows = allReturned
     .map(
       (f) =>
         `<tr><td><code>${escHtml(f.id)}</code></td><td>${escHtml(f.template)}</td><td>${f.row ? escHtml(String(f.row)) : "—"}</td><td>${escHtml(f.severity.toUpperCase())}</td><td>${escHtml(f.message)}</td><td>${escHtml(f.fix)}</td></tr>`,
