@@ -191,20 +191,25 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         503,
       );
     if (!location) return html(page("/pricing", live, true));
+    const checkout = new URL(location);
+    checkout.searchParams.set("reference_id", crypto.randomUUID());
     const headers = new Headers({
-      Location: location,
+      Location: checkout.href,
       "Referrer-Policy": "no-referrer",
     });
     // Require a user-activated browser navigation for telemetry only. Clients
     // without Fetch Metadata still get the same checkout redirect.
     const h = req.headers;
+    const site = h.get("sec-fetch-site");
     const ip = h.get("cf-connecting-ip");
     if (
       req.method === "GET" &&
       !synthetic(req) &&
       h.get("x-preview") !== "1" &&
       browserAgent(h.get("user-agent") ?? "") &&
-      h.get("sec-fetch-site") === "same-origin" &&
+      (site === "same-origin" ||
+        (site === null &&
+          URL.parse(h.get("referer") ?? "")?.origin === url.origin)) &&
       ip &&
       ip !== "2a06:98c0:3600::103" &&
       h.get("sec-fetch-user") === "?1" &&

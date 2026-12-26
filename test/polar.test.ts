@@ -425,16 +425,31 @@ it("retries failed paid deliveries without losing entitlement or replaying ackno
   expect(await lookup()).toEqual({ pro: true });
 });
 
+const navigation = {
+  "cf-connecting-ip": "192.0.2.44",
+  "sec-fetch-site": "same-origin",
+  "sec-fetch-user": "?1",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-dest": "document",
+  "user-agent": "Mozilla/5.0 (Test)",
+};
+
+function checkoutReference(res: Response, target: string) {
+  expect(res.status).toBe(307);
+  const location = new URL(res.headers.get("location")!);
+  const ids = location.searchParams.getAll("reference_id");
+  expect(ids).toEqual([
+    expect.stringMatching(
+      /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+    ),
+  ]);
+  location.searchParams.delete("reference_id");
+  expect(location.href).toBe(target);
+  return ids[0];
+}
+
 it("counts only activated checkout navigations and suppresses rapid repeats", async () => {
   const spy = vi.spyOn(ops, "emitOps");
-  const navigation = {
-    "cf-connecting-ip": "192.0.2.44",
-    "sec-fetch-site": "same-origin",
-    "sec-fetch-user": "?1",
-    "sec-fetch-mode": "navigate",
-    "sec-fetch-dest": "document",
-    "user-agent": "Mozilla/5.0 (Test)",
-  };
   const redirect = async (
     headers: Record<string, string>,
     path = "/checkout/pro",
@@ -445,8 +460,7 @@ it("counts only activated checkout navigations and suppresses rapid repeats", as
       env,
       createExecutionContext(),
     );
-    expect(res.status).toBe(307);
-    expect(res.headers.get("Location")).toBe(env.POLAR_CHECKOUT_URL);
+    checkoutReference(res, env.POLAR_CHECKOUT_URL);
     expect(res.headers.get("Cache-Control")).toContain("no-store");
     return res.headers.get("set-cookie");
   };
@@ -468,9 +482,18 @@ it("counts only activated checkout navigations and suppresses rapid repeats", as
   const { "sec-fetch-site": site, ...direct } = navigation;
   expect(await redirect(direct)).toBeNull();
   expect(await redirect({ ...direct, "sec-fetch-site": "none" })).toBeNull();
+  const referer = new URL("/pricing", url).href;
+  expect(await redirect({ ...direct, referer })).toContain("Max-Age=30");
+  for (const invalid of [
+    "invalid",
+    "https://cleardora.pistacks.com.example.org/",
+  ])
+    expect(await redirect({ ...direct, referer: invalid })).toBeNull();
   await redirect({});
   for (const ip of ["", "2a06:98c0:3600::103"])
-    expect(await redirect({ ...navigation, "cf-connecting-ip": ip })).toBeNull();
+    expect(
+      await redirect({ ...navigation, "cf-connecting-ip": ip }),
+    ).toBeNull();
   await redirect(navigation, "/checkout/pro", "HEAD");
   const unknown = await worker.fetch(
     new Request(new URL("/checkout/unknown", url), { headers: navigation }),
@@ -481,6 +504,11 @@ it("counts only activated checkout navigations and suppresses rapid repeats", as
   expect(unknown.headers.has("location")).toBe(false);
   await redirect(navigation, "/checkout/pro?internal=1");
   for (const extra of [
+    { "X-PiStack-Internal": "1" },
+    { "sec-fetch-site": "none", referer },
+    { "user-agent": "Mozilla/5.0 HeadlessChrome" },
+    { "user-agent": "Mozilla/5.0 Prefetch" },
+    { "user-agent": "Mozilla/5.0 Prerender" },
     { "user-agent": "Mozilla/5.0 (ExampleBot)" },
     { "user-agent": "curl/8.0" },
     { "user-agent": "Mozilla/5.0 Playwright" },
@@ -499,9 +527,10 @@ it("counts only activated checkout navigations and suppresses rapid repeats", as
     createExecutionContext(),
   );
   expect(spy.mock.calls.map((c) => c[2])).toEqual(
-    Array(2).fill(
+    Array(3).fill(
       expect.objectContaining({
         stage: "upgrade_click",
+        route: "/checkout/pro",
         ipHash: expect.stringMatching(/^[a-f0-9]{16}$/),
       }),
     ),
@@ -793,6 +822,7 @@ it.each([
       paid: true,
       status: "paid",
       total_amount: limit === 1 ? 19900 : 49900,
+      ...(limit === 1 ? { reference_id: crypto.randomUUID() } : {}),
     };
     const deliver = async (
       type: string,
@@ -908,46 +938,73 @@ it.each(["filing-pass", "advisor-pass"])(
         passEnv,
         createExecutionContext(),
       );
-    const meta = {
-      "cf-connecting-ip": "192.0.2.44",
-      "sec-fetch-site": "same-origin",
-      "sec-fetch-user": "?1",
-      "sec-fetch-dest": "document",
-      "sec-fetch-mode": "navigate",
-      "user-agent": "Mozilla/5.0 (Test)",
-    };
     expect((await get({})).headers.has("set-cookie")).toBe(false);
     const spy = vi.spyOn(ops, "emitOps");
     expect(
-      (await get({ ...meta, "sec-fetch-site": "none" })).headers.has(
+      (await get({ ...navigation, "sec-fetch-site": "none" })).headers.has(
         "set-cookie",
       ),
     ).toBe(false);
-    const res = await get(meta);
+    const res = await get(navigation);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy.mock.calls[0][2]).toMatchObject({
       stage: "upgrade_click",
       route: "/checkout/" + name,
       ipHash: hash("cleardora:192.0.2.44").slice(0, 16),
     });
-    expect(res.status).toBe(307);
-    expect(res.headers.get("location")).toBe(
+    checkoutReference(
+      res,
       name === "filing-pass"
         ? passEnv.POLAR_PASS_199_URL
         : passEnv.POLAR_ADVISOR_499_URL,
     );
-    for (const prefix of ["/checkout/", "/api/checkout/"]) {
-      const alias = await request(prefix + name + "/", undefined, "", passEnv);
-      expect(alias.headers.get("location")).toBe(res.headers.get("location"));
-    }
     expect(res.headers.get("referrer-policy")).toBe("no-referrer");
     expect(res.headers.get("set-cookie")).toContain(
       "__Host-cd_checkout=1; Max-Age=30",
     );
     expect(
-      (await get({ ...meta, cookie: "__Host-cd_checkout=1" })).headers.has(
-        "set-cookie",
-      ),
+      (
+        await get({ ...navigation, cookie: "__Host-cd_checkout=1" })
+      ).headers.has("set-cookie"),
     ).toBe(false);
   },
 );
+
+it("issues fresh Polar references and resolves checkout aliases before tracking", async () => {
+  const spy = vi.spyOn(ops, "emitOps");
+  const references = new Set<string>();
+  const bindings = {
+    ...passEnv,
+    POLAR_PASS_199_URL:
+      "https://buy.polar.sh/annual?plan=single&reference_id=old",
+  };
+  for (const [name, target] of Object.entries({
+    pro: passEnv.POLAR_CHECKOUT_URL,
+    "filing-pass": "https://buy.polar.sh/annual?plan=single",
+    "advisor-pass": passEnv.POLAR_ADVISOR_499_URL,
+  })) {
+    const route = "/checkout/" + name;
+    for (const path of [
+      route,
+      route + "/",
+      "/api" + route,
+      "/api" + route + "/",
+    ]) {
+      const res = await worker.fetch(
+        new Request(new URL(path + "?reference_id=caller", url), {
+          headers: navigation,
+        }),
+        bindings,
+        createExecutionContext(),
+      );
+      references.add(checkoutReference(res, target));
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls[0][2]).toMatchObject({
+        stage: "upgrade_click",
+        route,
+      });
+      spy.mockClear();
+    }
+  }
+  expect(references.size).toBe(12);
+});
