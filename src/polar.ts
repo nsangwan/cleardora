@@ -1,7 +1,21 @@
+import { shouldSkipOpsFetch } from "./opsTelemetry";
 import { hash } from "./compiler";
 
 const validId = (id: unknown): id is string =>
   typeof id === "string" && /^[\w-]{1,128}$/.test(id);
+
+function excludedPayment(source: Record<string, unknown> | undefined) {
+  return (
+    !!source &&
+    (source.is_test ||
+      source.test ||
+      source.sandbox ||
+      source.environment === "sandbox" ||
+      source.environment === "test" ||
+      source.discount_percentage === 100 ||
+      source.discount_percentage === "100")
+  );
+}
 
 function billingKey(data: { subscription_id?: unknown; order_id?: unknown }) {
   if (validId(data.subscription_id))
@@ -221,6 +235,19 @@ export async function polarWebhook(
           !(data.total_amount > 0)
     )
       return reply(200);
+    // Raw Polar order events carry the order itself in data. Keep the
+    // telemetry decision separate from entitlement and refund processing.
+    const payment =
+      !refunded &&
+      Number.isSafeInteger(data.total_amount) &&
+      !excludedPayment(event) &&
+      !excludedPayment(data) &&
+      !excludedPayment(data.metadata) &&
+      !excludedPayment(data.discount) &&
+      req.headers.get("x-preview") !== "1" &&
+      !shouldSkipOpsFetch(req)
+        ? { order_id: data.id, totalAmountCents: data.total_amount }
+        : undefined;
     const billing = limit
       ? "order:" + hash(data.id)
       : billingKey({ ...data, order_id: data.id })!;
@@ -230,6 +257,7 @@ export async function polarWebhook(
         created.toString(),
         refunded,
         limit,
+        payment,
       );
       return reply(200);
     } catch {

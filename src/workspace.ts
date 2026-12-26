@@ -1,4 +1,4 @@
-import { sendPaid } from "./opsTelemetry";
+import { sendPaid, type PaidMetadata } from "./opsTelemetry";
 import { DurableObject } from "cloudflare:workers";
 import { randomBytes, createHmac, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
@@ -119,6 +119,7 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
     created: string,
     refunded: boolean,
     limit?: 1 | 10,
+    payment?: PaidMetadata,
   ) {
     const last = this.get<{ created: string; refunded: boolean }>("latest");
     // One-time order dates are immutable. A refund always wins.
@@ -139,10 +140,10 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
       this.put("pass", { limit, expires: expiry.getTime() });
     }
     const key = "paid:" + order;
-    if (refunded || this.get(key)) return;
+    if (refunded || !payment || this.get(key)) return;
     // No await between checking the order, queueing it and scheduling delivery.
     // Existing true markers represent already counted orders.
-    this.put(key, "pending");
+    this.put(key, payment);
     await this.ctx.storage.setAlarm(Date.now() + 1000);
   }
   // Synchronous so concurrent exports cannot exceed the order's allocation.
@@ -204,17 +205,17 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
       return;
     }
     const pending = this.sql
-      .exec<{ k: string }>(
-        "SELECT k FROM state WHERE k GLOB 'paid:*' AND v=? LIMIT 10",
-        JSON.stringify("pending"),
+      // Legacy "pending" strings have no verifiable order or amount.
+      .exec<{ k: string; v: string }>(
+        "SELECT k,v FROM state WHERE k GLOB 'paid:*' AND json_type(v)='object' LIMIT 10",
       )
       .toArray();
     if (!pending.length) return;
     // Rearm before network I/O. An extra wake after success is harmless and
     // avoids cancelling a concurrent renewal's alarm.
     await this.ctx.storage.setAlarm(Date.now() + 60_000);
-    for (const { k } of pending) {
-      if (!(await sendPaid())) break;
+    for (const { k, v } of pending) {
+      if (!(await sendPaid(JSON.parse(v)))) break;
       this.put(k, true);
     }
   }

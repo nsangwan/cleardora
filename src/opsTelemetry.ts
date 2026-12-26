@@ -1,3 +1,4 @@
+import { isTestRuntime } from "./telemetryRuntime";
 export const OPS_INGEST_URL = "https://ops.pistacks.com/v1/ingest";
 export const OPS_APP = "cleardora";
 export const SENTRY_DSN =
@@ -278,34 +279,31 @@ export function shouldSkipOpsFetch(request?: Request): boolean {
   if (request && skipTelemetry(request)) {
     return true;
   }
-  const metaEnv = (
-    import.meta as unknown as { env?: { VITEST?: unknown; MODE?: string } }
-  ).env;
-  if (metaEnv?.VITEST || metaEnv?.MODE === "test") {
-    return true;
-  }
-  const g = globalThis as Record<string, unknown>;
-  if (g.__vitest_worker__ || g.__vitest_environment__) {
-    return true;
-  }
-  if (
-    typeof process !== "undefined" &&
-    (process.env?.VITEST || process.env?.NODE_ENV === "test")
-  ) {
-    return true;
-  }
+  if (isTestRuntime()) return true;
   if (
     !request ||
     !["cleardora.pistacks.com", "dora.pistacks.com"].includes(
-      new URL(request.url).hostname,
+      new URL(request.url).host,
     )
   )
     return true;
   return false;
 }
 
+export type PaidMetadata = { order_id: string; totalAmountCents: number };
+
 // Only the billing alarm sends verified purchases. Never forward webhook headers.
-export async function sendPaid(): Promise<boolean> {
+export async function sendPaid({
+  order_id,
+  totalAmountCents,
+}: PaidMetadata): Promise<boolean> {
+  if (
+    isTestRuntime() ||
+    !Number.isSafeInteger(totalAmountCents) ||
+    totalAmountCents <= 0 ||
+    !order_id
+  )
+    return false;
   try {
     const response = await fetch(OPS_INGEST_URL, {
       method: "POST",
@@ -316,6 +314,7 @@ export async function sendPaid(): Promise<boolean> {
         app: OPS_APP,
         kind: "funnel",
         stage: "checkout_paid",
+        metadata: { order_id, totalAmountCents },
         route: "/api/webhooks/polar",
         isBot: false,
       }),

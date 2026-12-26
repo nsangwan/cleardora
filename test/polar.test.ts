@@ -1,3 +1,4 @@
+import * as runtime from "../src/telemetryRuntime";
 import {
   createExecutionContext,
   waitOnExecutionContext,
@@ -279,6 +280,7 @@ function customer() {
     "subscription:" + hash(subscription_id),
   );
   return {
+    orderId: id + "01",
     validate,
     grant,
     order,
@@ -379,8 +381,81 @@ it("still expires ZIP objects without contacting Ops", async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["zero", { total_amount: 0, net_amount: 100 }],
+  ["fraction", { total_amount: 0.5 }],
+  ["string", { total_amount: "100" }],
+  ["missing ID", { id: undefined }],
+  ["blank ID", { id: " " }],
+  ["sandbox", { sandbox: true }],
+  ["is_test", { is_test: true }],
+  ["test", { test: true }],
+  ["test metadata", { metadata: { test: true } }],
+  ["full discount", { discount_percentage: 100 }],
+  ["unpaid", { paid: false, status: "pending" }],
+  ["internal", {}],
+  ["preview", {}],
+  ["custom port", {}],
+  ["Vitest", {}],
+] as const)("does not queue %s orders for Ops", async (kind, fields) => {
+  if (kind !== "Vitest")
+    vi.spyOn(runtime, "isTestRuntime").mockReturnValue(false);
+  const subscription_id = crypto.randomUUID();
+  const data = {
+    id: crypto.randomUUID(),
+    created_at: new Date().toISOString(),
+    subscription_id,
+    product_id: env.POLAR_PRODUCT_ID,
+    status: "paid",
+    paid: true,
+    total_amount: 100,
+    ...fields,
+  };
+  const req = signed(JSON.stringify({ type: "order.paid", data }));
+  if (kind === "internal") req.headers.set("X-PiStack-Internal", "1");
+  const response = await polarWebhook(
+    kind === "preview"
+      ? new Request("http://localhost/api/webhooks/polar", req)
+      : kind === "custom port"
+        ? new Request(url.replace(".com/", ".com:5101/"), req)
+        : req,
+    bindings,
+  );
+  expect(response.status).toBe(kind.endsWith("ID") ? 400 : 200);
+  const billing = env.DORA_DO.getByName(
+    "subscription:" + hash(subscription_id),
+  );
+  expect(await runDurableObjectAlarm(billing)).toBe(false);
+});
+
+it("rechecks Vitest at alarm delivery even for a queued production payment", async () => {
+  const { order, alarm, validate } = customer();
+  const guard = vi.spyOn(runtime, "isTestRuntime").mockReturnValue(false);
+  await order("paid");
+  guard.mockRestore();
+  expect(await alarm()).toBe(true);
+  expect(validate).not.toHaveBeenCalled();
+});
+
+it("ignores legacy pending markers without payment evidence", async () => {
+  const billing = env.DORA_DO.getByName("subscription:" + crypto.randomUUID());
+  vi.spyOn(runtime, "isTestRuntime").mockReturnValue(false);
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  await runInDurableObject(billing, (_, state) => {
+    state.storage.sql.exec(
+      "INSERT INTO state VALUES('paid:legacy', ?)",
+      JSON.stringify("pending"),
+    );
+    return state.storage.setAlarm(Date.now() + 60_000);
+  });
+  expect(await runDurableObjectAlarm(billing)).toBe(true);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it("counts a matching payment once and orders full refunds against renewals", async () => {
-  const { grant, order, alarm, validate } = customer();
+  vi.spyOn(runtime, "isTestRuntime").mockReturnValue(false);
+  const { orderId, grant, order, alarm, validate } = customer();
   await order("paid", "01", "unrelated");
   expect(await alarm()).toBe(false);
   await Promise.all([order("paid"), order("paid")]);
@@ -395,6 +470,7 @@ it("counts a matching payment once and orders full refunds against renewals", as
         app: "cleardora",
         kind: "funnel",
         stage: "checkout_paid",
+        metadata: { order_id: orderId, totalAmountCents: 14900 },
         route: "/api/webhooks/polar",
         isBot: false,
       }),
@@ -415,6 +491,7 @@ it("counts a matching payment once and orders full refunds against renewals", as
 });
 
 it("retries failed paid deliveries without losing entitlement or replaying acknowledged orders", async () => {
+  vi.spyOn(runtime, "isTestRuntime").mockReturnValue(false);
   const { grant, order, alarm, validate } = customer();
   await grant(true);
   await order("paid");
