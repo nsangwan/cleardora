@@ -12,7 +12,13 @@ import {
 import { authorities } from "./samples";
 import codes from "./codes.json";
 import { validateCanonicalLei } from "./lei";
+import {
+  ID_TYPES,
+  validateIdSyntax,
+  isEligibleProviderIdType,
+} from "./identifiers";
 export { validateLei, computeValidLei } from "./lei";
+export const REPORTING_PROFILE = "cleardora-eba-4.0-prep-v1";
 const refs =
   "EBA-330 EBA-PKG-01 EBA-PARAM-01 EBA-808 EBA-FILE-01 EBA-CSV-01 EBA-DATE-01 EBA-NUM-01 ISO-17442 ISO-17442 VR-0101 VR-0102 VR-0103 EBA-DOMAIN-01 VR-0201 VR-0202 VR-0203 VR-0301 VR-0302 VR-0401 VR-0501 VR-0502-RANK VR-0502-DATA VR-0601 VR-0601-LINK VR-0701 VR-9901 EBA-CONC-01 EBA-EXPIRY-01 EBA-DEACT-INFO".split(
     " ",
@@ -48,15 +54,44 @@ const service = (s: string) => /^eba_TA:S(0[1-9]|1[0-9])$/.test(s);
 const bool = (s: string) => s === yes || s === no;
 const entityType = (s: string) =>
   codes.CT.includes(s) && !["eba_CT:x212", "eba_CT:x213"].includes(s);
-const providerKey = (s: string, type: string) =>
-  type === leiType
-    ? validateCanonicalLei(s).valid
-    : /^eba_qCO:qx200[123]$/.test(type) && /^[\w.-]{2,80}$/.test(s);
+const providerKey = (
+  s: string,
+  type: string,
+  providerType = "eba_CT:x212",
+  countryCode = "",
+) =>
+  validateIdSyntax(s, type) &&
+  isEligibleProviderIdType(type, providerType, countryCode).eligible;
 const key = (...v: string[]) => JSON.stringify(v);
 const lineKey = (v: Row) => key(v.contractRef, v.serviceCode, v.providerId);
 export function verify(input: Register, initial: Issue[] = []) {
   const { tables, parameters: p } = normalize(input),
-    issues = [...initial];
+    issues: Issue[] = [];
+  let totalErrors = 0;
+  let totalWarnings = 0;
+  let truncated = false;
+  const failedErrorRuleIds = new Set<string>();
+  const failedWarningRuleIds = new Set<string>();
+
+  const recordIssue = (item: Issue) => {
+    if (item.severity === "error") {
+      totalErrors++;
+      failedErrorRuleIds.add(item.id);
+    } else {
+      totalWarnings++;
+      failedWarningRuleIds.add(item.id);
+    }
+    if (
+      issues.length < 500 ||
+      (item.severity === "error" && issues.every((x) => x.severity === "warning"))
+    ) {
+      issues.push(item);
+    } else {
+      truncated = true;
+    }
+  };
+  for (const init of initial) recordIssue(init);
+
   const [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o] = ids.map(
     (id) => tables[id],
   );
@@ -71,21 +106,17 @@ export function verify(input: Register, initial: Issue[] = []) {
     fix: string,
     warn = false,
   ) => {
-    if (
-      issues.length < 500 ||
-      (!warn && issues.every((x) => x.severity === "warning"))
-    )
-      issues.push(
-        issue(
-          num,
-          ids[t] ?? "parameters.csv",
-          field,
-          msg,
-          fix,
-          warn ? "warning" : "error",
-          row,
-        ),
-      );
+    recordIssue(
+      issue(
+        num,
+        ids[t] ?? "parameters.csv",
+        field,
+        msg,
+        fix,
+        warn ? "warning" : "error",
+        row,
+      ),
+    );
   };
   function each(idx: number, fn: (r: Row) => void) {
     t = idx;
@@ -499,20 +530,38 @@ export function verify(input: Register, initial: Issue[] = []) {
       );
   });
   each(10, (r) => {
+    const primaryOk = providerKey(r.providerId, r.idType, r.providerType, r.country);
+    const parentOk =
+      !(r.parentId || r.parentType) ||
+      providerKey(r.parentId, r.parentType, "eba_CT:x212", r.country);
+    const altOk =
+      !(r.alternateId || r.alternateType) ||
+      (r.alternateId && r.alternateType === leiType
+        ? true // Non-empty LEI syntax/checksum already validated by DORA-09/DORA-10 above
+        : providerKey(r.alternateId, r.alternateType, r.providerType, r.country));
     if (
       providers.get(r.providerId) !== r ||
-      !providerKey(r.providerId, r.idType) ||
+      !primaryOk ||
       !r.legalName.trim() ||
       !country(r.country) ||
       !/^eba_CT:x21[23]$/.test(r.providerType) ||
-      ((r.parentId || r.parentType) && !providerKey(r.parentId, r.parentType))
-    )
+      !parentOk ||
+      !altOk
+    ) {
+      const elig = isEligibleProviderIdType(r.idType, r.providerType, r.country);
       fail(
         21,
-        "providerId",
-        "Invalid ICT provider identity, name, country or parent.",
-        "Use a unique LEI, EUID or registered identifier and matching type.",
+        !altOk ? "alternateId" : "providerId",
+        !elig.eligible && elig.reason
+          ? elig.reason
+          : !altOk
+            ? "Alternate provider identifier is invalid or ineligible for this provider type."
+            : "Invalid ICT provider identity, name, country or parent.",
+        r.providerType === "eba_CT:x212"
+          ? `Supply an ISO 17442 LEI (${ID_TYPES.LEI}) or, for EEA legal persons, an EUID (${ID_TYPES.EUID}).`
+          : "Use a unique eligible identifier and matching eba_qCO type.",
       );
+    }
   });
   const chain = new Map(l.map((r) => [lineKey(r), r]));
   each(11, (r) => {
@@ -574,7 +623,10 @@ export function verify(input: Register, initial: Issue[] = []) {
         "Incomplete or unmatched exit assessment.",
         "Match a service line and supply substitutability, exit plan, audit date and reintegration.",
       );
-    else if (Date.parse(period) - Date.parse(r.lastAudit) > 365 * 86400000)
+    else if (
+      r.lastAudit !== "9999-12-31" &&
+      Date.parse(period) - Date.parse(r.lastAudit) > 365 * 86400000
+    )
       fail(
         26,
         "lastAudit",
@@ -612,19 +664,25 @@ export function verify(input: Register, initial: Issue[] = []) {
   const errors = issues.filter((x) => x.severity === "error"),
     warnings = issues.filter((x) => x.severity === "warning");
   return {
-    valid: !errors.length,
-    passed: 30 - new Set(errors.map((x) => x.id)).size,
+    valid: totalErrors === 0,
+    passed: 30 - failedErrorRuleIds.size,
+    totalErrors,
+    totalWarnings,
+    failedRuleIds: [...failedErrorRuleIds].sort(),
+    returnedFindings: issues.length,
+    truncated,
+    reportingProfile: REPORTING_PROFILE,
     errors,
     warnings,
     checks: rules.map((rule) => ({
       ...rule,
-      status: errors.some((x) => x.id === rule.id)
+      status: failedErrorRuleIds.has(rule.id)
         ? "error"
-        : warnings.some((x) => x.id === rule.id)
+        : failedWarningRuleIds.has(rule.id)
           ? "warning"
           : "pass",
     })),
     baseline:
-      "DORA-30 · Framework 4.0 preparation profile. Check EBA Small Validation Rules deactivations before filing. Legacy rules are not automatically applied.",
+      "ClearDORA preparation checks (DORA-30 · Framework 4.0 profile). Confirm EBA Small Validation Rules deactivations and local NCA portal rules before filing.",
   };
 }

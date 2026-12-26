@@ -2,13 +2,24 @@ import { captureRun } from "./realRuns";
 import { priceFeedback } from "./priceFeedback";
 import { grantAllows, polarWebhook, readBody } from "./polar";
 export { DoraWorkspaceDO } from "./workspace";
+export { DoraAgent } from "./doraAgent";
+import { routeAgentRequest } from "agents";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import registry from "../server.json";
 import { Buffer } from "node:buffer";
 import { secret, type Supplier } from "./workspace";
 import { compile, hash } from "./compiler";
-import { verify, validateLei } from "./verifier";
+import { verify, validateLei, type Issue } from "./verifier";
 import { validateZip, decode, encodingIssue } from "./zip";
 import { ids, normalize, type Register, type Row } from "./templates";
+import { ingestFile } from "./ingest";
+import { XlsxSecurityError } from "./xlsx";
+import {
+  buildReadinessWorkbook,
+  buildEvidenceChasePack,
+  buildInternalReviewRecord,
+  type DeliverableMeta,
+} from "./deliverables";
 import {
   PRO_CHECKOUT_URL,
   FILING_URL,
@@ -38,6 +49,7 @@ import {
   sanitizeOpsMessage,
 } from "./opsTelemetry";
 type Bindings = Env & {
+  DORA_AGENT?: DurableObjectNamespace<import("./doraAgent").DoraAgent>;
   POLAR_WEBHOOK_SECRET?: string;
   POLAR_BENEFIT_ID?: string;
   POLAR_ORGANIZATION_ID?: string;
@@ -46,6 +58,63 @@ type Bindings = Env & {
   INTAKE_LIMIT?: RateLimit;
   INTENT_LIMIT?: RateLimit;
 };
+const AGENT_COOKIE_HTTPS = "__Host-cd_agent_sess";
+const AGENT_COOKIE_DEV = "cd_agent_sess";
+
+function parseCookieValue(cookieHeader: string, name: string): string | null {
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() === name) {
+      return part.slice(idx + 1).trim();
+    }
+  }
+  return null;
+}
+
+function signSessionId(sessionId: string, signingKey: string): string {
+  return createHmac("sha256", signingKey).update(sessionId).digest("hex");
+}
+
+async function verifyAgentCookie(
+  req: Request,
+  env: Bindings,
+  url: URL,
+): Promise<string | null> {
+  const cookieHeader = req.headers.get("cookie") ?? "";
+  const cookieName = url.protocol === "https:" ? AGENT_COOKIE_HTTPS : AGENT_COOKIE_DEV;
+  const raw = parseCookieValue(cookieHeader, cookieName);
+  if (!raw) return null;
+  const dot = raw.indexOf(".");
+  if (dot < 0) return null;
+  const sessionId = raw.slice(0, dot);
+  const sig = raw.slice(dot + 1);
+  if (!/^[a-f0-9]{48}$/.test(sessionId) || !/^[a-f0-9]{64}$/.test(sig)) {
+    return null;
+  }
+  const signingKey = await env.DORA_DO.getByName("agent:signing-key").signingKey();
+  const expected = signSessionId(sessionId, signingKey);
+  if (!timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+    return null;
+  }
+  return sessionId;
+}
+
+function agentCookieHeader(value: string, url: URL, maxAgeSeconds: number): string {
+  const isHttps = url.protocol === "https:";
+  const name = isHttps ? AGENT_COOKIE_HTTPS : AGENT_COOKIE_DEV;
+  return `${name}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}${isHttps ? "; Secure" : ""}`;
+}
+
+function isAllowedAgentOrigin(req: Request, url: URL): boolean {
+  const origin = req.headers.get("origin");
+  if (!origin) return req.headers.get("upgrade")?.toLowerCase() !== "websocket";
+  return (
+    origin === url.origin ||
+    origin === "https://cleardora.pistacks.com" ||
+    origin === "https://dora.pistacks.com"
+  );
+}
 const key = "417190a388bb7aa90a71aec85e6e0eb7";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -183,6 +252,68 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       status: 301,
       headers: { Location: base + path + url.search },
     });
+
+  // -------------------------------------------------------------------------
+  // Authenticated Filing Engineer Agent Session & Protected /agents/* Routing
+  // -------------------------------------------------------------------------
+  if (path === "/api/agent/session") {
+    if (req.method === "POST") {
+      if (!isAllowedAgentOrigin(req, url)) return fail("Origin denied", 403);
+      let sessionId = await verifyAgentCookie(req, env, url);
+      if (!sessionId) sessionId = secret();
+      const signingKey = await env.DORA_DO.getByName("agent:signing-key").signingKey();
+      const token = `${sessionId}.${signSessionId(sessionId, signingKey)}`;
+      return new Response(JSON.stringify({ sessionId }), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "private, no-store",
+          "Set-Cookie": agentCookieHeader(token, url, 7 * 86400),
+        },
+      });
+    }
+    if (req.method === "DELETE") {
+      if (!isAllowedAgentOrigin(req, url)) return fail("Origin denied", 403);
+      const sessionId = await verifyAgentCookie(req, env, url);
+      if (sessionId && env.DORA_AGENT) {
+        await env.DORA_AGENT.getByName(sessionId).resetWorkspace();
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "private, no-store",
+          "Set-Cookie": agentCookieHeader("", url, 0),
+        },
+      });
+    }
+    return fail("Method not allowed", 405);
+  }
+
+  if (path === "/api/agent/register" && get) {
+    if (!isAllowedAgentOrigin(req, url)) return fail("Origin denied", 403);
+    const sessionId = await verifyAgentCookie(req, env, url);
+    if (!sessionId || !env.DORA_AGENT) return json({ hasRegister: false });
+    const data = await env.DORA_AGENT.getByName(sessionId).getRegister();
+    return json(data ? { hasRegister: true, ...data } : { hasRegister: false });
+  }
+
+  if (path.startsWith("/agents/")) {
+    // Strict allowlist: ONLY /agents/dora-agent/:sessionId/* is reachable.
+    // Never fall through to static assets and never expose DORA_DO.
+    const match = /^\/agents\/dora-agent\/([a-f0-9]{48})(?:\/|$)/.exec(path);
+    if (!match) return fail("Forbidden agent route", 403);
+    if (!isAllowedAgentOrigin(req, url)) return fail("Origin denied", 403);
+    const cookieSessionId = await verifyAgentCookie(req, env, url);
+    if (!cookieSessionId || cookieSessionId !== match[1]) {
+      return fail("Unauthorized agent session", 401);
+    }
+    if (!env.DORA_AGENT) return fail("Agent unavailable", 503);
+    const restrictedEnv = { DORA_AGENT: env.DORA_AGENT, AI: env.AI };
+    const agentResp = await routeAgentRequest(req, restrictedEnv);
+    return agentResp ?? fail("Agent route not found", 404);
+  }
+
   const db = (name: string) => env.DORA_DO.getByName(name);
   const supplier = path.match(
     /^\/(?:api\/v1\/)?supplier\/([a-f0-9]{64})\.([a-f0-9]{48}\.[a-f0-9]{64})$/,
@@ -385,15 +516,24 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     );
   const lookup = path === "/api/v1/entitlement";
   const checking = lookup || path === "/api/license";
-  const bytes = await readBody(req, checking ? 1024 : 8 * 1024 * 1024);
+  const isIngest = path === "/api/ingest";
+  const bytes = await readBody(
+    req,
+    checking ? 1024 : isIngest ? 10 * 1024 * 1024 : 8 * 1024 * 1024,
+  );
   if (bytes instanceof Response) return bytes;
   const route =
     path === "/mcp"
       ? path
       : "/api/" +
-        (["compile", "validate", "extract", "validate-zip", "lei"].includes(
-          path.slice(5),
-        )
+        ([
+          "compile",
+          "validate",
+          "extract",
+          "validate-zip",
+          "ingest",
+          "lei",
+        ].includes(path.slice(5))
           ? path.slice(5)
           : "other");
   function track(
@@ -436,6 +576,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   const needsLicense = [
     "/api/compile",
     "/api/extract",
+    "/api/ingest",
     "/api/validate",
     "/api/validate-zip",
   ].includes(path);
@@ -480,6 +621,43 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
           ...result,
           proUpgrade: proUpgrade(result.errors.length),
         };
+  }
+  if (path === "/api/ingest") {
+    let payload = bytes;
+    let filename =
+      url.searchParams.get("filename") || req.headers.get("x-filename") || "upload.csv";
+    if (req.headers.get("content-type")?.startsWith("multipart/form-data")) {
+      const file = (
+        await new Response(bytes, {
+          headers: { "Content-Type": req.headers.get("content-type")! },
+        }).formData()
+      ).get("file");
+      if (!file || typeof file === "string")
+        return fail("Attach an .xlsx, .csv, .tsv, .json, or .zip file in the file field.");
+      payload = new Uint8Array(await file.arrayBuffer());
+      filename = file.name || filename;
+    }
+    if (payload.byteLength > 8 * 1024 * 1024) {
+      return fail("Uploaded file exceeds the 8 MiB limit.", 413);
+    }
+    try {
+      const snapshot = await ingestFile(payload, filename);
+      const reported = report(snapshot.verification, snapshot.register);
+      return json({
+        ...reported,
+        register: snapshot.register,
+        archiveFindings: snapshot.archiveFindings,
+        intakeReport: snapshot.intakeReport,
+        unmappedTables: snapshot.unmappedTables,
+        sourceDigest: snapshot.sourceDigest,
+        registerDigest: snapshot.registerDigest,
+      });
+    } catch (err) {
+      if (err instanceof XlsxSecurityError) {
+        return fail(err.message, 422);
+      }
+      return fail(err instanceof Error ? err.message : "Could not parse uploaded file.", 422);
+    }
   }
   if (path === "/api/validate-zip") {
     let archive = bytes,
@@ -549,15 +727,32 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       "usage:" +
         hash(pro ? license : req.headers.get("cf-connecting-ip") || "local"),
     );
-  async function run(raw: any, exportZip: boolean) {
+  function sanitizeArchiveFindings(raw: unknown): Issue[] {
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .slice(0, 100)
+      .filter(
+        (x): x is Issue =>
+          !!x &&
+          typeof x === "object" &&
+          typeof (x as any).id === "string" &&
+          typeof (x as any).ebaRuleRef === "string" &&
+          typeof (x as any).template === "string" &&
+          typeof (x as any).field === "string" &&
+          typeof (x as any).message === "string" &&
+          typeof (x as any).fix === "string" &&
+          ((x as any).severity === "error" || (x as any).severity === "warning"),
+      );
+  }
+  async function run(raw: any, exportZip: boolean, initialIssues: Issue[] = []) {
     const register = normalize(raw);
-    const result = await execute(register, exportZip);
+    const result = await execute(register, exportZip, initialIssues);
     const tool = path === "/mcp" ? tools[exportZip ? 1 : 0].name : undefined;
     captureRun(ctx, req, env, started, register, result, tool);
     return result;
   }
-  async function execute(register: Register, exportZip: boolean) {
-    const result = report(verify(register), register);
+  async function execute(register: Register, exportZip: boolean, initialIssues: Issue[] = []) {
+    const result = report(verify(register, initialIssues), register);
     if (!exportZip || !result.valid) return result;
     const leis = [
       ...new Set(register.tables[ids[1]].map((row) => row.entityLei)),
@@ -625,8 +820,70 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       },
     );
   }
+  if (path === "/api/deliverables/workbook") {
+    const reg = normalize(body.register ?? body);
+    const archiveFindings = Array.isArray(body.archiveFindings)
+      ? (body.archiveFindings as Issue[])
+      : [];
+    const meta = (body.meta ?? {}) as DeliverableMeta;
+    const v = verify(reg, archiveFindings);
+    const xlsxBytes = buildReadinessWorkbook(reg, v, meta);
+    const entitySlug = (reg.tables["b_01.01"][0]?.entityLei || "DORA").replace(/[^A-Z0-9_-]/gi, "");
+    const periodSlug = (reg.parameters.refPeriod || "draft").replace(/[^0-9-]/g, "");
+    return new Response(xlsxBytes, {
+      status: 200,
+      headers: {
+        "Content-Type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="ClearDORA-Readiness-${entitySlug}-${periodSlug}.xlsx"`,
+        "Cache-Control": "private, no-store",
+      },
+    });
+  }
+  if (path === "/api/deliverables/chase-pack") {
+    const reg = normalize(body.register ?? body);
+    const archiveFindings = Array.isArray(body.archiveFindings)
+      ? (body.archiveFindings as Issue[])
+      : [];
+    const v = verify(reg, archiveFindings);
+    const pack = buildEvidenceChasePack(reg, v);
+    if (/application\/json/i.test(req.headers.get("accept") ?? "")) {
+      return json(pack);
+    }
+    return new Response(pack.markdown, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="ClearDORA-Vendor-Chase-Pack.md"',
+        "Cache-Control": "private, no-store",
+      },
+    });
+  }
+  if (path === "/api/deliverables/review-record") {
+    const reg = normalize(body.register ?? body);
+    const archiveFindings = Array.isArray(body.archiveFindings)
+      ? (body.archiveFindings as Issue[])
+      : [];
+    const meta = (body.meta ?? {}) as DeliverableMeta;
+    const v = verify(reg, archiveFindings);
+    const doc = buildInternalReviewRecord(reg, v, meta);
+    return new Response(doc, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="ClearDORA-PreFiling-Review-Record.html"',
+        "Cache-Control": "private, no-store",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+      },
+    });
+  }
   if (path === "/api/validate" || path === "/api/compile") {
-    const result = await run(body.register ?? body, path === "/api/compile");
+    const initialIssues = sanitizeArchiveFindings(body.archiveFindings);
+    const result = await run(
+      body.register ?? body,
+      path === "/api/compile",
+      path === "/api/validate" ? initialIssues : [],
+    );
     return json(
       result,
       "status" in result
@@ -691,7 +948,8 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       return fail(
         "Use the CSV template or register JSON, or enable AI for plain text.",
       );
-    const result = report(verify(register), register);
+    const initialIssues = sanitizeArchiveFindings(body.archiveFindings);
+    const result = report(verify(register, initialIssues), register);
     return json({ ...result, register });
   }
   return fail("Not found", 404);
@@ -726,15 +984,27 @@ export default {
         response = fail("Unable to process the request.", 500);
       }
     }
+    // Do not mutate headers on WebSocket 101 Switching Protocols responses.
+    if (response.status === 101) return response;
+    // Clone response so immutable headers (e.g. from routeAgentRequest / ASSETS) can be safely modified.
+    response = new Response(response.body, response);
     const h = response.headers;
     h.set("X-Content-Type-Options", "nosniff");
     h.set("X-Frame-Options", "DENY");
     h.set("Referrer-Policy", "no-referrer");
     h.set("Cache-Control", "private, no-store");
-    h.set(
-      "Content-Security-Policy",
-      "default-src 'self'; script-src 'self' https://ops.pistacks.com; connect-src 'self' https://ops.pistacks.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-    );
+    if (!h.has("Content-Security-Policy")) {
+      const reqUrl = new URL(req.url);
+      const isLocal =
+        reqUrl.hostname === "localhost" || reqUrl.hostname === "127.0.0.1";
+      const wsSources = isLocal
+        ? `ws://${reqUrl.host} wss://${reqUrl.host}`
+        : "wss://cleardora.pistacks.com wss://dora.pistacks.com";
+      h.set(
+        "Content-Security-Policy",
+        `default-src 'self'; script-src 'self' https://ops.pistacks.com; connect-src 'self' https://ops.pistacks.com ${wsSources}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+      );
+    }
     return response;
   },
 };

@@ -31,9 +31,15 @@
     }
   ],
   "durable_objects": {
-    "bindings": [{ "name": "DORA_DO", "class_name": "DoraWorkspaceDO" }],
+    "bindings": [
+      { "name": "DORA_DO", "class_name": "DoraWorkspaceDO" },
+      { "name": "DORA_AGENT", "class_name": "DoraAgent" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DoraWorkspaceDO"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["DoraWorkspaceDO"] },
+    { "tag": "v2", "new_sqlite_classes": ["DoraAgent"] }
+  ],
   "vars": {
     "SENTRY_DSN": "https://705b84095337618d7c57a44ad84a72b5@o4511750465650688.ingest.de.sentry.io/4512603742666832",
     "POLAR_CHECKOUT_URL": "https://buy.polar.sh/polar_cl_NnpQJi8twMGRFuVQgc00G8zj0XcMu16e5Aiys11Saxo",

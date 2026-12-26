@@ -206,6 +206,9 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
     if (period) this.put("period", period);
     return this.get<string>("period") ?? null;
   }
+  signingKey() {
+    return this.get<string>("secret")!;
+  }
   register() {
     return this.get<Register>("register") ?? null;
   }

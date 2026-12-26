@@ -1,7 +1,7 @@
 import { unzipSync } from "fflate";
 import { CsvError, parse } from "csv-parse/sync";
 import { ids, schemas, normalize, type Row } from "./templates";
-import { rules, issue, verify, date, type Issue } from "./verifier";
+import { rules, issue, verify, date, REPORTING_PROFILE, type Issue } from "./verifier";
 import { reportPackage, report } from "./compiler";
 export function decode(b: Uint8Array) {
   if (b[0] === 239 && b[1] === 187 && b[2] === 191) throw Error("BOM");
@@ -22,6 +22,7 @@ export function validateZip(bytes: Uint8Array, filename: string) {
   const unmappedTables: Record<string, Row[]> = {};
   const result = () => ({
     register: r,
+    archiveProblems: [...problems],
     ...(Object.keys(unmappedTables).length ? { unmappedTables } : {}),
     ...verify(r, problems),
   });
@@ -58,19 +59,27 @@ export function validateZip(bytes: Uint8Array, filename: string) {
           ),
       )
     ) {
+      const fbIssue = issue(
+        2,
+        "ZIP",
+        "documentInfo",
+        "This is a feedback archive, not a register.",
+        "Upload the original xBRL-CSV reporting package.",
+      );
       return {
         register: r,
+        archiveProblems: [fbIssue],
+        feedbackArchive: true,
+        unmappedTables: undefined as Record<string, Row[]> | undefined,
         valid: false,
         passed: 0,
-        errors: [
-          issue(
-            2,
-            "ZIP",
-            "documentInfo",
-            "This is a feedback archive, not a register.",
-            "Upload the original xBRL-CSV reporting package.",
-          ),
-        ],
+        totalErrors: 1,
+        totalWarnings: 0,
+        failedRuleIds: ["DORA-02"],
+        returnedFindings: 1,
+        truncated: false,
+        reportingProfile: REPORTING_PROFILE,
+        errors: [fbIssue],
         warnings: [],
         checks: rules.map((rule) => ({
           ...rule,

@@ -147,9 +147,9 @@ function action(id, fn, current = () => 0) {
     notice("Working…");
     try {
       await fn();
-      if ($("notice").textContent === "Working…") notice("");
+      if (started === current() && $("notice").textContent === "Working…") notice("");
     } catch (e) {
-      notice(e.message);
+      if (started === current()) notice(e.message);
     } finally {
       if (started === current()) $(id).disabled = false;
     }
@@ -212,7 +212,146 @@ if ($("preset")) {
     isSample = true,
     mode = "upload",
     zip = null,
+    archiveFindings = [],
+    sourceFilename = "",
+    sourceKind = "sample",
+    sourceDigest = "",
+    unresolvedCount = 0,
+    workspaceRevision = 0,
+    chatLoaded = false,
     sequence = 0;
+
+  function loadChatBundle() {
+    if ($("chatPanel")) $("chatPanel").hidden = false;
+    if (chatLoaded) {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("cleardora:open-chat"));
+      }
+      syncActiveRegisterToChat(false);
+      return;
+    }
+    chatLoaded = true;
+    const script = document.createElement("script");
+    script.type = "module";
+    script.src = "/dora-chat.js";
+    document.head.appendChild(script);
+  }
+
+  function syncActiveRegisterToChat(replace = false) {
+    if (!register || !chatLoaded || typeof window === "undefined") return;
+    if ($("chatPanel")?.hidden) return;
+    window.dispatchEvent(
+      new CustomEvent("cleardora:sync-register", {
+        detail: {
+          register,
+          sourceFilename,
+          sourceKind,
+          sourceDigest,
+          archiveFindings,
+          unresolvedCount,
+          expectedRevision: replace ? undefined : workspaceRevision || undefined,
+          replace,
+        },
+      }),
+    );
+  }
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("cleardora:chat-ready", () => {
+      if (register && !$("chatPanel")?.hidden) {
+        syncActiveRegisterToChat(false);
+      }
+    });
+
+    window.addEventListener("cleardora:revision-synced", (ev) => {
+      if (ev.detail?.revision) workspaceRevision = ev.detail.revision;
+    });
+
+    window.addEventListener("cleardora:workspace-reset", () => {
+      sequence++;
+      register = null;
+      zip = null;
+      archiveFindings = [];
+      sourceFilename = "";
+      sourceKind = "none";
+      sourceDigest = "";
+      unresolvedCount = 0;
+      workspaceRevision = 0;
+      isSample = false;
+      $("editor").value = "";
+      $("summary").replaceChildren();
+      $("issues").replaceChildren();
+      $("download").replaceChildren();
+      renderIntakeSummary(null);
+      $("compile").disabled = true;
+      if ($("deliverables")) $("deliverables").hidden = true;
+      if ($("chatPanel")) $("chatPanel").hidden = true;
+      notice("Workspace cleared. Upload a file or choose a sample to start again.");
+    });
+
+    window.addEventListener("cleardora:register-updated", (ev) => {
+      const detail = ev.detail;
+      if (!detail?.register || !detail?.verification) return;
+      sequence++;
+      register = detail.register;
+      workspaceRevision = detail.revision ?? workspaceRevision;
+      isSample = false;
+      // Clear original ZIP blob so re-running verification does not reload pre-proposal archive
+      zip = null;
+      show(detail.verification, true);
+      notice("Proposal applied — register re-verified.");
+    });
+  }
+
+  if ($("openChat")) {
+    $("openChat").onclick = () => {
+      const panel = $("chatPanel");
+      if (!panel) return;
+      if (panel.hidden) {
+        loadChatBundle();
+        panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } else {
+        panel.hidden = true;
+      }
+    };
+  }
+
+  function renderIntakeSummary(intake) {
+    const box = $("intakeSummary");
+    if (!box) return;
+    if (!intake) {
+      box.hidden = true;
+      box.replaceChildren();
+      return;
+    }
+    box.hidden = false;
+    const mappedCount = Object.keys(intake.mappedColumns || {}).length;
+    const ambCount = (intake.unresolvedDecisions || []).length;
+    const findCount = (intake.findings || []).length;
+    const parts = [
+      `Imported ${intake.importedRowCount}/${intake.sourceRowCount} row(s) from ${intake.sourceFilename}`,
+      mappedCount ? `${mappedCount} columns mapped` : "",
+      ambCount ? `${ambCount} item(s) need review` : "",
+      findCount ? `${findCount} intake note(s)` : "",
+    ].filter(Boolean);
+    box.replaceChildren();
+    const strong = document.createElement("strong");
+    strong.textContent = parts.join(" · ");
+    box.append(strong);
+    const items = [
+      ...(intake.unresolvedDecisions || []).slice(0, 4).map((a) => a.message),
+      ...(intake.findings || []).slice(0, 3).map((f) => f.message),
+    ];
+    if (items.length) {
+      const ul = document.createElement("ul");
+      for (const msg of items) {
+        const li = document.createElement("li");
+        li.textContent = msg;
+        ul.append(li);
+      }
+      box.append(ul);
+    }
+  }
   function tab(id) {
     mode = id;
     for (const pane of ["upload", "paste", "vendor"]) {
@@ -231,20 +370,27 @@ if ($("preset")) {
         String(button.dataset.example === value),
       );
   }
-  function dirty() {
+  function dirty(preserveArchive = true) {
     highlight("");
     $("repair").hidden = true;
     $("offer").hidden = true;
     sequence++;
     isSample = false;
     zip = null;
+    if (!preserveArchive) {
+      archiveFindings = [];
+      sourceFilename = "";
+      sourceDigest = "";
+      unresolvedCount = 0;
+    }
+    renderIntakeSummary(null);
     $("compile").disabled = true;
     $("download").replaceChildren();
     $("source").textContent = "EDITED";
     notice("Run verification to update results.");
   }
-  $("editor").oninput = dirty;
-  function show(r) {
+  $("editor").oninput = () => dirty(true);
+  function show(r, skipSync = false) {
     const t = register.tables,
       lines = t["b_02.02"],
       entities = t["b_01.02"].length,
@@ -255,19 +401,22 @@ if ($("preset")) {
         (v, i) => new Option(v.contractRef + " · " + v.serviceCode, i),
       ),
     );
-    $("source").textContent = isSample ? "SAMPLE" : zip ? "ZIP" : "REGISTER";
+    $("source").textContent = isSample ? "SAMPLE" : zip ? "ZIP" : sourceKind === "xlsx" ? "XLSX" : "REGISTER";
+    const errTotal = r.totalErrors ?? r.errors.length;
+    const warnTotal = r.totalWarnings ?? r.warnings.length;
     $("summary").innerHTML =
       '<div class="score ' +
       (r.valid ? "" : "bad") +
       '"><b>' +
       r.passed +
       "/30</b><div><strong>" +
-      (r.valid ? "Preflight passed" : "Corrections needed") +
+      (r.valid ? "Preparation checks passed" : "Corrections needed") +
       "</strong>" +
-      r.errors.length +
+      errTotal +
       " errors · " +
-      r.warnings.length +
-      (r.warnings.length === 1 ? " warning" : " warnings") +
+      warnTotal +
+      (warnTotal === 1 ? " warning" : " warnings") +
+      (r.truncated ? " · showing first " + r.returnedFindings : "") +
       "</div></div>";
     for (const [name, val] of [
       ["Reporting date", register.parameters.refPeriod],
@@ -300,7 +449,9 @@ if ($("preset")) {
       $("issues").append(el);
     }
     $("compile").disabled = !r.valid;
+    if ($("deliverables")) $("deliverables").hidden = false;
     $("download").replaceChildren();
+    if (!skipSync) syncActiveRegisterToChat(false);
     $("baseline").textContent = r.baseline;
     $("checks").replaceChildren(
       ...r.checks.map((x) => {
@@ -344,7 +495,11 @@ if ($("preset")) {
           isSample ? sampleHeaders : { "Content-Type": "application/zip" },
         )
       : !isSample
-        ? await api("extract", { text: $("editor").value, ai: $("ai").checked })
+        ? await api("extract", {
+            text: $("editor").value,
+            ai: $("ai").checked,
+            archiveFindings,
+          })
         : await api("validate", register, sampleHeaders);
     if (seq !== sequence) return;
     if (r.register) register = r.register;
@@ -357,6 +512,12 @@ if ($("preset")) {
     $("repair").hidden = true;
     $("offer").hidden = true;
     $("download").replaceChildren();
+    archiveFindings = [];
+    sourceFilename = "";
+    sourceKind = "sample";
+    sourceDigest = "";
+    unresolvedCount = 0;
+    renderIntakeSummary(null);
     highlight(value);
     const archive = value === "zip";
     const path = archive
@@ -389,26 +550,126 @@ if ($("preset")) {
         document.querySelector(".result").scrollIntoView();
     };
   action("repair", () => preset(true));
-  preset(false, true).catch((e) => notice(e.message));
+  // Restore an authenticated workspace register before falling back to sample
+  (async () => {
+    const initSeq = sequence;
+    try {
+      if (typeof window !== "undefined" && typeof fetch === "function") {
+        const resp = await fetch("/api/agent/register");
+        if (seqChanged(initSeq)) return;
+        if (resp && resp.ok) {
+          const saved = await resp.json();
+          if (seqChanged(initSeq)) return;
+          if (saved?.hasRegister && saved.register && saved.verification) {
+            register = saved.register;
+            workspaceRevision = saved.revision || 1;
+            isSample = saved.sourceKind === "sample";
+            sourceFilename = saved.sourceFilename || "";
+            sourceKind = saved.sourceKind || "json";
+            sourceDigest = saved.sourceDigest || "";
+            archiveFindings = saved.archiveFindings || [];
+            show(saved.verification, true);
+            return;
+          }
+        }
+      }
+    } catch {
+      // Fall back to sample below
+    }
+    if (!seqChanged(initSeq)) {
+      preset(false, true).catch((e) => notice(e.message));
+    }
+  })();
+  function seqChanged(s) {
+    return s !== sequence;
+  }
+
   $("file").onchange = async (ev) => {
-    const file = ev.target.files[0];
+    // Snapshot FileList synchronously before any async work
+    const files = Array.from(ev.target.files || []);
+    const file = files[0];
     if (!file) return;
-    dirty();
-    notice(file.name);
+    dirty(false);
+    const seq = ++sequence;
+    notice(`Importing ${file.name}…`);
     try {
       if (file.size > 8388608) throw Error("Maximum 8 MiB");
-      if (/\.zip$/i.test(file.name)) zip = file;
-      else
-        $("editor").value = new TextDecoder("utf-8", {
-          fatal: true,
-          ignoreBOM: true,
-        }).decode(await file.arrayBuffer());
-      await check();
+      const fd = new FormData();
+      fd.append("file", file, file.name);
+      const headers = {};
+      if (isInternal()) headers["X-PiStack-Internal"] = "1";
+      if (sessionStorage.license)
+        headers.Authorization = "Bearer " + sessionStorage.license;
+      const resp = await fetch("/api/ingest", {
+        method: "POST",
+        headers,
+        body: fd,
+      });
+      const r = await resp.json();
+      if (seq !== sequence) return;
+      if (!resp.ok || (r?.error && !r.checks))
+        throw Error(r?.error || "Could not import file.");
+      register = r.register;
+      archiveFindings = r.archiveFindings || [];
+      sourceFilename = file.name;
+      sourceKind = r.intakeReport?.sourceKind || "csv";
+      sourceDigest = r.sourceDigest || "";
+      unresolvedCount = (r.intakeReport?.unresolvedDecisions || []).length;
+      isSample = false;
+      zip = /\.zip$/i.test(file.name) ? file : null;
+      renderIntakeSummary(r.intakeReport);
+      show(r, true);
+      if (chatLoaded && !$("chatPanel")?.hidden) {
+        syncActiveRegisterToChat(true);
+      }
+    } catch (e) {
+      if (seq === sequence) notice(e.message);
+    }
+  };
+
+  async function downloadDeliverable(endpoint, fallbackName) {
+    if (!register) return;
+    notice("Generating deliverable…");
+    try {
+      const headers = { "Content-Type": "application/json" };
+      if (isInternal()) headers["X-PiStack-Internal"] = "1";
+      const resp = await fetch("/api/deliverables/" + endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          register,
+          archiveFindings,
+          meta: { sourceFilename, sourceDigest, revision: workspaceRevision || 1 },
+        }),
+      });
+      if (!resp.ok) throw Error("Could not generate deliverable.");
+      const blob = await resp.blob();
+      const cd = resp.headers.get("content-disposition") || "";
+      const match = /filename="([^"]+)"/.exec(cd);
+      const fname = match ? match[1] : fallbackName;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      notice(`Downloaded ${fname}`);
     } catch (e) {
       notice(e.message);
     }
-  };
-  action("run", check);
+  }
+  if ($("dlWorkbook"))
+    $("dlWorkbook").onclick = () =>
+      downloadDeliverable("workbook", "ClearDORA-Readiness-Workbook.xlsx");
+  if ($("dlChasePack"))
+    $("dlChasePack").onclick = () =>
+      downloadDeliverable("chase-pack", "ClearDORA-Vendor-Chase-Pack.md");
+  if ($("dlReviewRecord"))
+    $("dlReviewRecord").onclick = () =>
+      downloadDeliverable("review-record", "ClearDORA-PreFiling-Review-Record.html");
+  action("run", check, () => sequence);
   action(
     "compile",
     async () => {

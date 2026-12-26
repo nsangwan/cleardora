@@ -4,7 +4,8 @@
   "scripts": {
     "test": "vitest run",
     "types": "wrangler types",
-    "typecheck": "tsc --noEmit",
+    "build:ui": "esbuild src/client/dora-chat.tsx --bundle --format=esm --minify --target=es2022 --outfile=public/dora-chat.js --define:process.env.NODE_ENV=\\\"production\\\"",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.client.json --noEmit",
     "dev": "wrangler dev --local --port 5101"
   },
   "keywords": [],
@@ -13,17 +14,27 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.11.1",
     "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
     "prettier": "^3.10.2",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2",
     "wrangler": "4.172.1"
   },
   "dependencies": {
+    "@ai-sdk/react": "^4.0.216",
+    "@cloudflare/ai-chat": "^0.13.0",
     "@sentry/cloudflare": "^11.27.0",
+    "agents": "^0.38.1",
+    "ai": "^7.1.20",
     "csv-parse": "^7.0.3",
-    "i18n-iso-countries": "^7.14.0",
     "fflate": "^0.8.2",
-    "standardwebhooks": "^1.4.2"
+    "i18n-iso-countries": "^7.14.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "standardwebhooks": "^1.4.2",
+    "zod": "^4.6.7"
   },
   "type": "module"
 }
