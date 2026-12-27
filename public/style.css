@@ -1303,3 +1303,69 @@ footer a {
     grid-template-columns: 1fr;
   }
 }
+
+.workspace-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.intake-panel {
+  max-width: 780px;
+  border-top: 4px solid var(--navy);
+}
+.intake-sample-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 10px;
+}
+.intake-sample-row > button {
+  width: auto;
+  margin-top: 0;
+}
+.sample-picker summary,
+.pricing-preview summary,
+.lei-drawer summary,
+.examples-drawer > summary,
+.more-deliverables summary,
+.checks-drawer summary,
+.footer-more summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--navy);
+  padding: 6px 0;
+}
+.pricing-preview,
+.lei-drawer {
+  margin-top: 8px;
+}
+.examples-drawer {
+  margin-bottom: 18px;
+}
+.primary-export-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.primary-export-row button {
+  margin-top: 0;
+}
+.deliverables-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 8px 0;
+}
+.deliverables-sub button {
+  width: auto;
+  margin-top: 0;
+}
+.more-deliverables,
+.checks-drawer {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}

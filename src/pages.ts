@@ -29,12 +29,12 @@ const localPages: Record<string, { title: string; cc: string; intro: string }> =
   };
 const advisory = "/b2b-advisory-api";
 export const routes: Record<string, string> = {
-  "/": "EU DORA Register of Information Verifier & xBRL-CSV Compiler",
+  "/": "EU DORA Register of Information Checker & xBRL-CSV Builder",
   "/dora-xbrl-csv-validator": "Free EBA 4.0 xBRL-CSV ZIP & CSV Validator",
-  "/bafin-mvp-dora-roi-validator": "BaFin MVP DORA RoI Checker & Compiler",
-  "/dnb-mydnb-dora-xbrl-csv": "DNB MyDNB DORA Register Compiler",
+  "/bafin-mvp-dora-roi-validator": "BaFin MVP DORA RoI Checker & ZIP Builder",
+  "/dnb-mydnb-dora-xbrl-csv": "DNB MyDNB DORA Register ZIP Builder",
   "/cbi-ireland-dora-register": "Central Bank of Ireland DORA RoI Validator",
-  "/cssf-luxembourg-dora-roi": "CSSF Luxembourg DORA xBRL-CSV Compiler",
+  "/cssf-luxembourg-dora-roi": "CSSF Luxembourg DORA xBRL-CSV Builder",
   "/lei-mod97-checksum-validator": "ISO 17442 LEI MOD 97-10 Validator",
   ...Object.fromEntries(
     Object.entries(localPages).map(([path, config]) => [path, config.title]),
@@ -113,7 +113,7 @@ export function page(path: string, live: boolean, invoiceOnly = false) {
 <section class="panel"><h2 id="receipt">Already purchased?</h2>
 <p>Use the order ID from your Polar receipt to check payment. <a href="https://polar.sh/pistack/portal">Recover your license in the Polar customer portal</a> using your purchase email.</p>
 <form id="receipt-form" method="post" action="/api/v1/receipt"><label>Polar order ID<input name="orderId" required maxlength="36" autocomplete="off"></label><button>Check receipt</button><output role="status" id="receipt-status"></output></form><form id="license"><label>Polar license<input type="password" required></label><button>Validate license</button><output id="notice"></output></form>${wiseInvoicePanel(invoiceOnly)}</section>`,
-    "/docs": `<section class="panel"><h2>Prepare a register</h2><p>Load a fictional sample to inspect the JSON. Replace all sample values before use. Import one service per row with the <a href="/template.csv">CSV template</a>. The importer assumes standalone contracts, direct providers and signing parties. Review these assumptions and add assessments in JSON. AI results require human review.</p><h3>Reporting profile</h3><p>The 30 ClearDORA checks cover selected requirements. A green result means no blocking findings in this profile. Checks on structured input assume compiler-generated packaging. Dates use YYYY-MM-DD. Enter RTO and RPO in minutes. Exports round positive targets up to whole hours and preserve zero for undefined targets. ZIP imports convert hours to minutes. Compare spend in one currency. Sample service assignments are illustrative. Confirm service classifications, recovery units, supervisor and deadlines independently.</p><p>Exports use DORA010000, decimalsMonetary 0 and root-level META-INF and reports. The <a href="https://www.eba.europa.eu/activities/direct-supervision-and-oversight/digital-operational-resilience-act/preparation-dora-application">EBA sample</a> uses DORA010100, a wrapper directory and different precision. Check your portal before filing. The importer accepts eba_ZZ:S01–S19 and emits eba_TA codes. Use published branch and criticality members.</p><h3>API and MCP</h3><p>GET /api/sample returns the JSON for POST /api/validate and /api/compile. POST ZIP bytes to /api/validate-zip?filename=… . Connect your MCP client to https://cleardora.pistacks.com/mcp with optional Bearer license. <a href="/.well-known/mcp.json">Tool schemas</a></p></section>`,
+    "/docs": `<section class="panel"><h2>Prepare a register</h2><p>Load a fictional sample to inspect the JSON. Replace all sample values before use. Import one service per row with the <a href="/template.csv">CSV template</a>. The importer assumes standalone contracts, direct providers and signing parties. Review these assumptions and add assessments in JSON. AI results require human review.</p><h3>Reporting profile</h3><p>The 30 ClearDORA checks cover selected requirements. A green result means no blocking findings in this profile. Checks on structured input assume standard package formatting. Dates use YYYY-MM-DD. Enter RTO and RPO in minutes. Exports round positive targets up to whole hours and preserve zero for undefined targets. ZIP imports convert hours to minutes. Compare spend in one currency. Sample service assignments are illustrative. Confirm service classifications, recovery units, supervisor and deadlines independently.</p><p>Exports use DORA010000, decimalsMonetary 0 and root-level META-INF and reports. The <a href="https://www.eba.europa.eu/activities/direct-supervision-and-oversight/digital-operational-resilience-act/preparation-dora-application">EBA sample</a> uses DORA010100, a wrapper directory and different precision. Check your portal before filing. The importer accepts eba_ZZ:S01–S19 and emits eba_TA codes. Use published branch and criticality members.</p><h3>API and MCP</h3><p>GET /api/sample returns the JSON for POST /api/validate and /api/compile. POST ZIP bytes to /api/validate-zip?filename=… . Connect your MCP client to https://cleardora.pistacks.com/mcp with optional Bearer license. <a href="/.well-known/mcp.json">Tool schemas</a></p></section>`,
     "/terms":
       '<section class="panel">Use authorized data only. You are responsible for checking accuracy, taxonomy and local portal requirements. ClearDORA does not file reports or provide legal advice. Pro activation is by agreement. Contact hello@pistacks.com.</section>',
     "/security": `<article class="panel security">
@@ -130,12 +130,11 @@ export function page(path: string, live: boolean, invoiceOnly = false) {
     "/privacy":
       '<section class="panel">We retain order-specific hashes of reporting LEIs on pass exports. Cloudflare processes registers and stores compiled ZIPs for 24 hours by default. Package downloads require the original license. We retain hashed checkout references for seven days and use hashed order and checkout IDs to check payment status. Opening the Filing Engineer creates a cookie-authenticated session that stores your register and chat history until you click Start fresh or request deletion. Optional GLEIF lookups query the public GLEIF API using only an LEI or legal name. Supplier invitations save the register and supplier answers until replaced or deleted, and links expire after seven days. The workspace key and license stay in this browser session. Polar validates configured licenses. Usage limits use hashed network or license identifiers. Analytics and error services receive events and rule messages. Optional badges publicly associate an LEI with a self-submitted preflight result. Contact hello@pistacks.com for deletion.</section>',
   };
-  const showSpecimen = !portal && !info[path] && path !== "/" && path !== "/pricing";
   const heading =
     path === "/"
-      ? "Check your DORA register before filing"
+      ? "Check your DORA Register of Information before filing."
       : title;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} | ClearDORA</title><meta name="description" content="${title}. Check 15 RoI templates, verify LEIs and prepare an EBA 4.0 xBRL-CSV ZIP.">${portal ? '<meta name="robots" content="noindex,nofollow">' : '<link rel="canonical" href="' + base + path + '">'}<link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css"><script defer src="/metrics.js"></script>${live ? '<script defer src="https://ops.pistacks.com/beacon.js" data-app="cleardora"></script>' : ""}<script defer src="/app.js"></script></head><body><header class="site-header"><nav><a class="brand" href="/"><img src="/logo.png" width="32" height="32" alt=""><span class="brand-copy"><span class="brand-name">ClearDORA</span><span class="brand-sub">Reg. (EU) 2022/2554 · EBA 4.0 RoI Dossier</span></span></a>${portal ? "" : '<a href="/">Verifier</a><a href="/lei-mod97-checksum-validator">LEI check</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a>' + (showSpecimen ? '' : '<a class="prolink" referrerpolicy="origin" href="' + (invoiceOnly ? "#wise-invoice-panel" : "/checkout/filing-pass") + '" data-upgrade-cta="nav" data-upgrade-tier="pass199">Filing Pass · $199 ↗</a>')}</nav></header><main>${checkoutBanner}${
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} | ClearDORA</title><meta name="description" content="${title}. Check 15 RoI templates, verify LEIs and prepare an EBA 4.0 xBRL-CSV ZIP.">${portal ? '<meta name="robots" content="noindex,nofollow">' : '<link rel="canonical" href="' + base + path + '">'}<link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/style.css"><script defer src="/metrics.js"></script>${live ? '<script defer src="https://ops.pistacks.com/beacon.js" data-app="cleardora"></script>' : ""}<script defer src="/app.js"></script></head><body><header class="site-header"><nav><a class="brand" href="/"><img src="/logo.png" width="32" height="32" alt=""><span class="brand-copy"><span class="brand-name">ClearDORA</span><span class="brand-sub">EU DORA Register Check</span></span></a>${portal ? "" : '<a href="/">Check register</a><a href="/lei-mod97-checksum-validator">LEI check</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a>'}</nav></header><main>${checkoutBanner}${
     portal
       ? ""
       : `<section class="panel exit" id="checkout-exit" hidden>
@@ -143,60 +142,64 @@ export function page(path: string, live: boolean, invoiceOnly = false) {
 <p>Checkout canceled. <a href="/pricing">Try again</a> · <a href="/pricing#wise-invoice-panel">Request a Wise B2B invoice</a> · <a href="/pricing#receipt">Recover a receipt</a></p>
 <div class="choices"><button data-reason="price">Price</button><button data-reason="approval">Need team approval</button><button data-reason="feature">Missing feature</button><button data-reason="testing">Just testing</button><button id="skip-exit">Skip</button></div>
 <output role="status"></output></section>`
-  }<div class="hero${showSpecimen ? " hero-dossier" : ""}"><div><small>EU DORA REG. (EU) 2022/2554 · EBA FRAMEWORK 4.0</small><h1>${heading}</h1>${path === "/" ? `<p>Upload your register for 30 free checks. Fix any errors, then export the 15-template xBRL-CSV ZIP. All downloads require a pass or Pro.</p>
+  }<div class="hero"><div><small>EU DORA REGISTER OF INFORMATION · PRE-FILING CHECK</small><h1>${heading}</h1>${path === "/" ? `<p>Drop your register spreadsheet, CSV, or xBRL-CSV ZIP to catch missing tables, invalid vendor LEIs, and incomplete subcontractor links free.</p>
+<details class="pricing-preview"><summary>Need to export the 15-template filing ZIP? One-time pass from $199</summary>
 <a class="primary-pass" referrerpolicy="origin" href="${filing}" data-upgrade-cta="hero" data-upgrade-tier="pass199">Get the annual Filing Pass · $199 once ↗</a>
 ${priceFeedback}
-<div class="terms">1 LEI · 12 months of exports · No auto-renewal</div>` : path === "/pricing" ? '<p><a href="/#drop">Validate your ZIP or CSV free →</a> Pay only to export. Each reporting LEI counts once, on its first export.</p>' : portal || info[path] ? "" : `<p>${local ? local.intro : "An omitted empty-table CSV (Rule 808), an Excel UTF-8 BOM on b_02.03.csv, or a broken Rank 3 ICT subcontractor chain triggers an immediate BaFin MVP, CSSF, ACPR OneGate, or CBI portal rejection. Run all 30 zero-retention EBA 4.0 checks free in under 1 second."} <strong>Pay $199 once only when you export the 15-template xBRL-CSV ZIP.</strong></p>
-<label for="lei">Check one LEI free · No upload</label>
-<input id="lei" maxlength="20" placeholder="Paste a 20-character LEI"${sampleLei ? " data-sample" : ""}>
-<output id="checksum" aria-live="polite"></output>
-<a id="jump" class="jump" href="#drop">Validate your ZIP or CSV free ↓</a>${passLinks}${priceFeedback}<div class="terms">1 LEI ($199) or up to 10 LEIs ($499 Advisor) · Unlimited checks &amp; exports for 12 months · Zero auto-renewal</div>`}</div>${showSpecimen ? specimenCard : ""}</div>
+<div class="terms">1 LEI · 12 months of exports · No auto-renewal</div>
+</details>` : path === "/pricing" ? '<p><a href="/#drop">Check your ZIP or spreadsheet free →</a> Pay only when you export the filing ZIP.</p>' : portal || info[path] ? "" : `<p>${local ? local.intro : "Drop your register workbook, CSV, or xBRL-CSV ZIP to check all 15 templates, vendor LEIs, and subcontractor chains free before submitting to your national supervisor."}</p>
+${sampleLei ? `<label for="lei">Quick single-LEI check</label><input id="lei" maxlength="20" placeholder="Paste a 20-character LEI" data-sample><output id="checksum" aria-live="polite"></output>` : `<details class="lei-drawer"><summary>Check a single 20-character LEI without uploading</summary><label for="lei">20-character LEI</label><input id="lei" maxlength="20" placeholder="Paste a 20-character LEI"><output id="checksum" aria-live="polite"></output></details>`}
+<details class="pricing-preview"><summary>Need to export the 15-template filing ZIP? One-time pass from $199</summary><a id="jump" class="jump" href="#drop">Check your ZIP or spreadsheet free ↓</a>${passLinks}${priceFeedback}<div class="terms">1 LEI ($199) or up to 10 LEIs ($499 Advisor) · 12 months of exports · No auto-renewal</div></details>`}</div></div>
 ${
   portal
     ? supplier
     : info[path] ||
-      `<div class="grid">
-<section class="panel"><h2>Register input</h2><label for="preset">Sample register</label><select id="preset" data-default="${local?.cc ?? (path.startsWith("/dnb") ? "1" : path.startsWith("/cbi") ? "IE" : path.startsWith("/cssf") ? "LU" : "0")}"><option value="0">Berlin Payment Institution · DE</option><option value="1">Amsterdam MiCA CASP · NL group</option><option value="3">Broken LEI and rank chain</option><option value="2">Broken spreadsheet draft</option><option value="zip">Empty header and BOM · ZIP</option><option value="IE">Dublin Payments · IE</option><option value="LU">Luxembourg Payments · LU</option><option value="FR">Paris Paiements · FR</option><option value="AT">Wien Zahlungsdienste · AT</option><option value="BE">Brussels Payments · BE</option></select>
-<div class="tabs"><button id="uploadTab" aria-pressed="true">Upload file</button><button id="pasteTab">Paste or edit</button><button id="vendorTab">Supplier link</button></div>
-<div id="upload"><label id="drop"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V3m-6 6 6-6 6 6M4 14v5q0 2 2 2h12q2 0 2-2v-5"/></svg><b>Drop a register here or <u>browse</u></b>XLSX, CSV, TSV, ZIP or JSON · up to 8 MiB<input type="file" accept=".xlsx,.csv,.tsv,.zip,.json" id="file"></label><a href="/template.csv" download>↓ Download CSV template</a></div>
-<div id="paste" hidden><textarea id="editor" aria-label="Register JSON, contract CSV or text" spellcheck="false"></textarea><label><input id="ai" type="checkbox"> Auto-extract unstructured vendor text</label></div>
-<div id="vendor" hidden><label>Contract and service<select id="service"></select></label><button id="invite">Create single-use link</button><input aria-label="Invitation URL" readonly id="link" hidden><button id="refresh" class="secondary">Load supplier answers</button></div>
-<button id="run">Run verification →</button><output id="notice" role="status"></output></section>
-<section class="panel result"><div class="between"><h2>Verification results</h2><div class="result-head-actions"><button type="button" id="openChat" class="secondary chat-toggle-btn">Open Filing Engineer</button><small id="source">SAMPLE</small></div></div><div id="summary" aria-live="polite"></div><div id="intakeSummary" class="intake-box" hidden></div><div id="issues"></div><button id="repair" hidden>Restore the header, remove BOM &amp; recheck</button>
-<button id="compile" disabled>↓ Compile xBRL-CSV ZIP</button><label><input type="checkbox" id="publish"> Publish a public LEI badge on export</label><div id="download"></div>
-<div class="deliverables-row" id="deliverables" hidden><button type="button" id="dlWorkbook" class="secondary">↓ Readiness Workbook (.xlsx)</button><button type="button" id="dlChasePack" class="secondary">↓ Vendor Chase Pack (.md)</button><button type="button" id="dlReviewRecord" class="secondary">↓ Pre-Filing Review Record (.html)</button></div>
-<div class="upsell" id="offer" hidden><p id="pitch"></p><p>Use your license as an API key. Each reporting LEI counts once, on first export.</p><div class="upsell-actions"><a id="upgrade" referrerpolicy="origin" href="${checkoutUrl}" data-upgrade-cta="post_run_filing" data-upgrade-tier="pass199">2027 Filing Pass · $199 once for 1 LEI ↗</a><a referrerpolicy="origin" href="${advisor}" data-upgrade-tier="advisor499">Advisor / Group · $499 once ↗</a><a href="/pricing#license">Activate a license</a><span class="upsell-note">Instant Polar license key by email, or request a Wise B2B invoice below.</span></div>${wiseInvoicePanel()}</div></section></div>
+      `<div class="workspace-stack">
+<section class="panel intake-panel">
+<div class="tabs"><button id="uploadTab" aria-pressed="true">Upload file</button><button id="pasteTab">Paste from Excel / CSV / JSON</button><button id="vendorTab">Request vendor details</button></div>
+<div id="upload"><label id="drop"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V3m-6 6 6-6 6 6M4 14v5q0 2 2 2h12q2 0 2-2v-5"/></svg><b>Drop your register here or <u>choose a file</u></b>Excel (.xlsx), CSV, TSV, xBRL-CSV ZIP, or JSON · up to 8 MB<input type="file" accept=".xlsx,.csv,.tsv,.zip,.json" id="file"></label></div>
+<div id="paste" hidden><textarea id="editor" aria-label="Paste rows from Excel, CSV, or register JSON" placeholder="Paste rows copied from Excel or Google Sheets, contract CSV, or register JSON…" spellcheck="false"></textarea><label><input id="ai" type="checkbox"> Extract from unstructured vendor contract text</label><button id="run">Check pasted register →</button></div>
+<div id="vendor" hidden><label>Contract and service<select id="service"></select></label><button id="invite">Create private single-use vendor link</button><input aria-label="Invitation URL" readonly id="link" hidden><button id="refresh" class="secondary">Load vendor answers</button></div>
+<div class="intake-sample-row">
+  <button type="button" id="trySampleBtn" class="secondary">Try sample register</button>
+  <details class="sample-picker">
+    <summary>Other country or error samples &amp; CSV template</summary>
+    <label for="preset">Sample scenario</label>
+    <select id="preset" data-default="${local?.cc ?? (path.startsWith("/dnb") ? "1" : path.startsWith("/cbi") ? "IE" : path.startsWith("/cssf") ? "LU" : "0")}"><option value="0">Berlin Payment Institution · DE</option><option value="1">Amsterdam MiCA CASP · NL group</option><option value="3">Broken LEI and rank chain</option><option value="2">Broken spreadsheet draft</option><option value="zip">Empty header and BOM · ZIP</option><option value="IE">Dublin Payments · IE</option><option value="LU">Luxembourg Payments · LU</option><option value="FR">Paris Paiements · FR</option><option value="AT">Wien Zahlungsdienste · AT</option><option value="BE">Brussels Payments · BE</option></select>
+    <a href="/template.csv" download>↓ Download CSV template</a>
+  </details>
+</div>
+<output id="notice" role="status"></output></section>
+<section class="panel result" id="resultPane" hidden><div class="between"><h2>Verification results</h2><div class="result-head-actions"><button type="button" id="openChat" class="secondary chat-toggle-btn">Ask Filing Engineer</button><small id="source">SAMPLE</small></div></div><div id="summary" aria-live="polite"></div><div id="intakeSummary" class="intake-box" hidden></div><div id="issues"></div><button id="repair" hidden>Fix missing header &amp; encoding and recheck</button>
+<div class="primary-export-row"><button id="compile" disabled>↓ Build xBRL-CSV Filing ZIP</button><button type="button" id="dlWorkbook" class="secondary">↓ Readiness Workbook (Excel)</button></div>
+<div id="download"></div>
+<details class="more-deliverables" id="deliverables" hidden><summary>Vendor follow-up drafts, printable review record &amp; public badge option</summary><div class="deliverables-sub"><button type="button" id="dlChasePack" class="secondary">↓ Vendor Follow-Up Drafts</button><button type="button" id="dlReviewRecord" class="secondary">↓ Printable Pre-Filing Review Record</button></div><label><input type="checkbox" id="publish"> Publish a public LEI verification badge on export</label></details>
+<div class="upsell" id="offer" hidden><p id="pitch"></p><p>Use your license as an API key. Each reporting LEI counts once, on first export.</p><div class="upsell-actions"><a id="upgrade" referrerpolicy="origin" href="${checkoutUrl}" data-upgrade-cta="post_run_filing" data-upgrade-tier="pass199">2027 Filing Pass · $199 once for 1 LEI ↗</a><a referrerpolicy="origin" href="${advisor}" data-upgrade-tier="advisor499">Advisor / Group · $499 once ↗</a><a href="/pricing#license">Activate a license</a><span class="upsell-note">Instant Polar license key by email, or request a Wise B2B invoice below.</span></div>${wiseInvoicePanel()}</div>
+<details class="checks-drawer"><summary>All 30 checks and reporting scope</summary><p id="baseline"></p><div id="checks"></div></details></section></div>
 ${
   path === "/"
-    ? `<div class="examples" role="group" aria-label="Run a live example">
-<button data-example="1">Valid multi-entity financial group<span>15 templates · EBA 4.0 ready</span></button>
-<button data-example="3">Broken LEI &amp; subcontractor chain<span>MOD 97-10 · b_05.02 rank errors</span></button>
-<button data-example="zip">Empty-table header &amp; UTF-8 BOM<span>Fix Rule 808 and recheck the ZIP</span></button>
-</div>`
-    : ""
-}
-<section id="chatPanel" class="panel chat-panel" hidden><div id="dora-chat-mount"></div></section>
-<details class="panel"><summary>All 30 checks and reporting scope</summary><p id="baseline"></p><div id="checks"></div></details>`
-}
-${
-  path === "/"
-    ? `<section class="panel proof">
-<div><h2>30 EBA 4.0 checks across 15 RoI templates</h2>
-<p>Covers ISO 17442 LEI MOD 97-10 checksums, empty-table Rule 808 CSV headers, UTF-8 BOM stripping, contract links, and <code>b_05.02</code> subcontractor rank chains. <a href="/security">How we handle your data →</a></p>
-<p>Both passes are one-time purchases without auto-renewal. <a href="/pricing#wise-invoice-panel">Request a Wise B2B invoice</a> for SEPA, Faster Payments, or ACH.</p></div>
+    ? `<details class="examples-drawer"><summary>Test a specific filing error scenario or request the 30-rule email checklist</summary><div class="examples" role="group" aria-label="Run a live example">
+<button data-example="1">Valid multi-entity financial group<span>15 templates · ready to export</span></button>
+<button data-example="3">Broken LEI &amp; subcontractor chain<span>Invalid LEI check digits &amp; missing vendor links</span></button>
+<button data-example="zip">Missing empty-table CSV &amp; encoding issue<span>Auto-fix archive headers and recheck</span></button>
+</div>
+<div class="panel proof" style="margin-top:12px;">
+<div><h2>30 checks across all 15 DORA templates</h2>
+<p>Covers vendor LEI check digits, required empty-table headers, spreadsheet encoding cleanup, contract links, and subcontractor chains. <a href="/security">How we handle your data →</a></p></div>
 <form id="checklist" method="post" action="/api/v1/email-capture">
-<h2>Get the 30-rule preflight checklist</h2>
-<p>Receive one email with all 30 EBA 4.0 Register of Information checks. Zero register data included.</p>
-<label for="checklist-email">Work email</label><div class="capture-row"><input id="checklist-email" type="email" autocomplete="email" maxlength="254" required><button>Request checklist</button></div><output role="status"></output>
-</form></section>`
+<h2>Email me the 30-check preflight list</h2>
+<label for="checklist-email">Work email</label><div class="capture-row"><input id="checklist-email" type="email" autocomplete="email" maxlength="254" required><button>Send checklist</button></div><output role="status"></output>
+</form></div></details>`
     : ""
 }
-<footer>Technical EBA 4.0 xBRL-CSV compilation and pre-filing verification only. Confirm NCA portal rules with your supervisor and your compliance officer. No legal advice.<p>Validation does not store your uploaded file. For quality review we may keep summaries such as row counts, rule results and timing for up to 30 days. We exclude sample and internal runs.</p><div class="footer-links">${Object.entries(
+<section id="chatPanel" class="panel chat-panel" hidden><div id="dora-chat-mount"></div></section>`
+}
+<footer>ClearDORA by <a href="https://hub.pistacks.com">PiStacks</a> · <a href="/pricing">Pricing</a> · <a href="/docs">Docs</a> · <a href="/security">Security</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a><details class="footer-more"><summary>National portal checkers &amp; data handling</summary><p>Pre-filing technical verification and xBRL-CSV packaging only (not legal advice; confirm supervisor rules before filing). Uploaded files are not stored by standalone checks; anonymized run summaries may be retained up to 30 days.</p><div class="footer-links">${Object.entries(
     routes,
   )
     .slice(1)
     .map(([p, t]) => '<a href="' + p + '">' + t + "</a>")
     .join(
       "",
-    )}<a href="https://hub.pistacks.com">PiStacks</a></div></footer></main></body></html>`;
+    )}</div></details></footer></main></body></html>`;
 }

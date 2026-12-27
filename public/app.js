@@ -248,6 +248,13 @@ if ($("preset")) {
     chatLoaded = false,
     sequence = 0;
 
+  function revealResults() {
+    if ($("resultPane")) $("resultPane").hidden = false;
+  }
+  if (!canceled && (checkoutQuery.get("checkout") === "success" || checkoutQuery.has("checkout_id"))) {
+    revealResults();
+  }
+
   function loadChatBundle() {
     if ($("chatPanel")) $("chatPanel").hidden = false;
     if (chatLoaded) {
@@ -568,13 +575,24 @@ if ($("preset")) {
     }
   }
   $("preset").value = $("preset").dataset.default;
-  $("preset").onchange = () => preset().catch((e) => notice(e.message));
+  $("preset").onchange = () => {
+    revealResults();
+    return preset().catch((e) => notice(e.message));
+  };
+  if ($("trySampleBtn")) {
+    $("trySampleBtn").onclick = () => {
+      revealResults();
+      return preset().then(() => {
+        $("resultPane")?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+      }).catch((e) => notice(e.message));
+    };
+  }
   for (const button of examples)
     button.onclick = async () => {
+      revealResults();
       $("preset").value = button.dataset.example;
       await $("preset").onchange();
-      if (matchMedia("(max-width: 760px)").matches)
-        document.querySelector(".result").scrollIntoView();
+      $("resultPane")?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
     };
   action("repair", () => preset(true));
   // Restore an authenticated workspace register before falling back to sample
@@ -595,6 +613,7 @@ if ($("preset")) {
             sourceKind = saved.sourceKind || "json";
             sourceDigest = saved.sourceDigest || "";
             archiveFindings = saved.archiveFindings || [];
+            revealResults();
             show(saved.verification, true);
             return;
           }
@@ -617,6 +636,7 @@ if ($("preset")) {
     const file = files[0];
     if (!file) return;
     dirty(false);
+    revealResults();
     const seq = ++sequence;
     notice(`Importing ${file.name}…`);
     try {
@@ -702,7 +722,7 @@ if ($("preset")) {
   if ($("dlReviewRecord"))
     $("dlReviewRecord").onclick = () =>
       downloadDeliverable("review-record", "ClearDORA-PreFiling-Review-Record.html");
-  action("run", check, () => sequence);
+  action("run", () => { revealResults(); return check(); }, () => sequence);
   action(
     "compile",
     async () => {
@@ -729,8 +749,15 @@ if ($("preset")) {
       a.href = zipUrl;
       setTimeout(() => URL.revokeObjectURL(zipUrl), 86400000);
       a.download = r.filename;
-      a.textContent = "Download ZIP again";
-      $("download").replaceChildren(a, " · SHA-256 " + r.sha256);
+      a.textContent = "↓ Download filing ZIP again";
+      const det = document.createElement("details");
+      const sum = document.createElement("summary");
+      sum.textContent = "Package verification code";
+      const code = document.createElement("code");
+      code.textContent = r.sha256 || "";
+      det.append(sum);
+      det.append(code);
+      $("download").replaceChildren(a, det);
       a.click();
       if (r.demo) notice("Sample ZIP exported. No pass LEIs were reserved.");
     },
