@@ -388,6 +388,7 @@ if ($("preset")) {
   }
   for (const id of ["upload", "paste", "vendor"])
     $(id + "Tab").onclick = () => tab(id);
+  if ($("lei")) checksum($("lei"));
   if ($("jump")) $("jump").onclick = () => tab("upload");
   const examples = document.querySelectorAll("[data-example]");
   function highlight(value) {
@@ -561,8 +562,7 @@ if ($("preset")) {
     await check(preview);
     if (seq + 1 !== sequence) return;
     $("repair").hidden = !archive || fixed;
-    if ($("lei")) {
-      checksum($("lei"));
+    if ($("lei")?.hasAttribute("data-sample")) {
       $("lei").value = register.tables["b_01.01"][0].entityLei;
       $("lei").oninput();
     }

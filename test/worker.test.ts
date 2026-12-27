@@ -758,6 +758,23 @@ it.each(["/", "/pricing", "/cbi-ireland-dora-register"])(
       )?.[1],
     ).toBe("filing-pass");
     expect(html).toContain("/checkout/advisor-pass");
-    if (path === "/pricing") expect(html).toContain("/checkout/pro");
+    if (path === "/pricing") expect(html).not.toContain("/checkout/pro");
   },
 );
+
+it.each([
+  "/cbi-ireland-dora-register", "/cssf-luxembourg-dora-roi",
+  "/bafin-mvp-dora-roi-validator", "/dnb-mydnb-dora-xbrl-csv",
+  "/fma-austria-dora-register", "/fsma-belgium-dora-roi",
+  "/acpr-france-dora-xbrl-csv", "/dora-xbrl-csv-validator",
+])("offers an inline LEI check before checkout on %s", async (path) => {
+  const html = await (await call(path)).text();
+  expect(html).toContain('for="lei"');
+  expect(html.indexOf('for="lei"')).toBeLessThan(html.indexOf("/checkout/filing-pass"));
+  expect(html).toContain('referrerpolicy="origin" href="https://cleardora.pistacks.com/checkout/filing-pass"');
+  for (const field of ['<input id="lei"', '<output id="checksum"']) {
+    expect(html).toContain(field);
+    expect(html.indexOf(field)).toBeLessThan(html.indexOf("/checkout/filing-pass"));
+  }
+  expect(html.indexOf('class="price-feedback"')).toBeGreaterThan(html.indexOf("/checkout/filing-pass"));
+});

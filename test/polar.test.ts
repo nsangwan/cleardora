@@ -512,6 +512,7 @@ it("retries failed paid deliveries without losing entitlement or replaying ackno
 });
 
 const navigation = {
+  referer: new URL("/pricing", url).href,
   "cf-connecting-ip": "192.0.2.44",
   "sec-fetch-site": "same-origin",
   "sec-fetch-user": "?1",
@@ -562,18 +563,18 @@ it("counts only activated checkout navigations and suppresses rapid repeats", as
     const cookie = await redirect(navigation, path);
     expect(cookie).toContain("Max-Age=30");
     expect(
-      await redirect({ ...navigation, cookie: cookie!.split(";")[0] }, path),
-    ).toBeNull();
+      await redirect({ ...navigation, cookie: "__Host-cd_checkout=1" }, path),
+    ).not.toContain("__Host-cd_checkout=");
   }
   await redirect({ ...navigation, "sec-fetch-site": "cross-site" });
   await redirect(
     { ...navigation, "sec-fetch-site": "same-site" },
     "https://dora.pistacks.com/api/checkout/pro",
   );
-  const { "sec-fetch-site": site, ...direct } = navigation;
+  const { "sec-fetch-site": site, referer, ...direct } = navigation;
   expect(await redirect(direct)).toBeNull();
   expect(await redirect({ ...direct, "sec-fetch-site": "none" })).toBeNull();
-  const referer = new URL("/pricing", url).href;
+
   expect(await redirect({ ...direct, referer })).toContain("Max-Age=30");
   for (const invalid of [
     "invalid",
@@ -1081,6 +1082,24 @@ it.each([1, 10] as const)(
     expect(await expired.passAccess()).toBe(false);
   },
 );
+it("ignores checkout probes even with simulated same-origin fetch metadata", async () => {
+  const spy = vi.spyOn(ops, "emitOps");
+  for (const referer of ["", "https://example.org/"]) {
+    const res = await checkout(new Request(new URL("/checkout/pro", url), {
+      headers: { ...navigation, referer },
+    }));
+    checkoutReference(res, env.POLAR_CHECKOUT_URL);
+    expect(res.headers.get("set-cookie")).toContain("__Host-cd_ref=");
+  }
+  const pair = await Promise.all(["filing-pass", "advisor-pass"].map(name =>
+    checkout(new Request(new URL("/checkout/" + name, url)), passEnv),
+  ));
+  expect(checkoutReference(pair[0], passEnv.POLAR_PASS_199_URL)).not.toBe(
+    checkoutReference(pair[1], passEnv.POLAR_ADVISOR_499_URL),
+  );
+  expect(spy).not.toHaveBeenCalled();
+});
+
 it("suppresses simultaneous plan sweeps while keeping independent redirects", async () => {
   const spy = vi.spyOn(ops, "emitOps");
   const responses = await Promise.all(
@@ -1129,11 +1148,11 @@ it.each(["filing-pass", "advisor-pass"])(
     expect(res.headers.get("set-cookie")).toContain(
       "__Host-cd_checkout=1; Max-Age=30",
     );
-    expect(
-      (
-        await get({ ...navigation, cookie: "__Host-cd_checkout=1" })
-      ).headers.has("set-cookie"),
-    ).toBe(false);
+    const retry = await get({ ...navigation, cookie: "__Host-cd_checkout=1" });
+    const reference = new URL(retry.headers.get("location")!).searchParams.get("reference_id");
+    expect(retry.headers.get("set-cookie")).toContain(`__Host-cd_ref=${reference};`);
+    expect(retry.headers.get("set-cookie")).not.toContain("__Host-cd_checkout=");
+    expect(spy).toHaveBeenCalledTimes(1);
   },
 );
 

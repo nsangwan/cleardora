@@ -209,14 +209,13 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     const h = req.headers;
     const site = h.get("sec-fetch-site");
     const ip = h.get("cf-connecting-ip");
+    const referred = URL.parse(h.get("referer") ?? "")?.origin === url.origin;
     if (
       req.method === "GET" &&
       !skipTelemetry(req) &&
       h.get("x-preview") !== "1" &&
       browserAgent(h.get("user-agent") ?? "") &&
-      (site === "same-origin" ||
-        (site === null &&
-          URL.parse(h.get("referer") ?? "")?.origin === url.origin)) &&
+      (site === "same-origin" || (site === null && referred)) &&
       ip &&
       ip !== "2a06:98c0:3600::103" &&
       h.get("sec-fetch-user") === "?1" &&
@@ -224,14 +223,19 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       h.get("sec-fetch-dest") === "document" &&
       !/prefetch|prerender/i.test(
         [h.get("sec-purpose"), h.get("purpose"), h.get("x-purpose")].join(" "),
-      ) &&
-      !/(?:^|;\s*)__Host-cd_checkout=1(?:;|$)/.test(h.get("cookie") ?? "")
+      )
     ) {
+      // Receipt recovery follows the latest plan even during the click cooldown.
+      headers.append(
+        "Set-Cookie",
+        `__Host-cd_ref=${reference}; Max-Age=3600; Path=/; HttpOnly; Secure; SameSite=Lax`,
+      );
+      if (!referred || /(?:^|;\s*)__Host-cd_checkout=1(?:;|$)/.test(h.get("cookie") ?? ""))
+        return new Response(null, { status: 307, headers });
       headers.append(
         "Set-Cookie",
         "__Host-cd_checkout=1; Max-Age=30; Path=/; Secure; HttpOnly; SameSite=Lax",
       );
-      headers.append("Set-Cookie", `__Host-cd_ref=${reference}; Max-Age=3600; Path=/; HttpOnly; Secure; SameSite=Lax`);
       const ipHash = hash(app + ":" + ip).slice(0, 16);
       const actor = hash(ipHash + ":" + h.get("user-agent"));
       ctx.waitUntil(
