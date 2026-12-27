@@ -1,6 +1,6 @@
 import { captureRun } from "./realRuns";
 import { priceFeedback } from "./priceFeedback";
-import { grantAllows, polarWebhook, readBody } from "./polar";
+import { receiptId, grantAllows, polarWebhook, readBody } from "./polar";
 export { DoraWorkspaceDO } from "./workspace";
 export { DoraAgent } from "./doraAgent";
 import { routeAgentRequest } from "agents";
@@ -36,6 +36,7 @@ import {
   handleFeedback,
 } from "./conversion";
 import { sample, sampleZip } from "./samples";
+import { validateCanonicalLei } from "./lei";
 import { extract } from "./extract";
 import { mcpMetadata, mcp, versions, serverInfo, tools } from "./mcp";
 import { routes, page, badge, base } from "./pages";
@@ -175,9 +176,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     get = req.method === "GET" || req.method === "HEAD",
     live = url.origin === base;
   if (path === "/api/webhooks/polar") return polarWebhook(req, env);
-  if (/^\/(?:api\/)?checkout(?:\/|$)/.test(path)) {
+  if (/^\/(?:api\/(?:v1\/)?)?checkout(?:\/|$)/.test(path)) {
     if (!get) return fail("GET required", 405);
-    const route = path.replace(/^\/api\//, "/").replace(/\/+$/, "");
+    const route = path.replace(/^\/api\/(?:v1\/)?/, "/").replace(/\/+$/, "");
     const targets: Record<string, string> = {
       "/checkout/filing-pass": env.POLAR_PASS_199_URL,
       "/checkout/advisor-pass": env.POLAR_ADVISOR_499_URL,
@@ -192,7 +193,13 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       );
     if (!location) return html(page("/pricing", live, true));
     const checkout = new URL(location);
-    checkout.searchParams.set("reference_id", crypto.randomUUID());
+    const reference = crypto.randomUUID();
+    const session = await verifyAgentCookie(req, env, url);
+    const owner = req.headers.get("x-workspace") || "";
+    const workspace = session || (/^[a-f0-9]{48}$/.test(owner) ? owner : secret());
+    await env.DORA_DO.getByName("reference:" + hash(reference))
+      .startCheckout(route, hash(workspace));
+    checkout.searchParams.set("reference_id", reference);
     const headers = new Headers({
       Location: checkout.href,
       "Referrer-Policy": "no-referrer",
@@ -220,10 +227,11 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       ) &&
       !/(?:^|;\s*)__Host-cd_checkout=1(?:;|$)/.test(h.get("cookie") ?? "")
     ) {
-      headers.set(
+      headers.append(
         "Set-Cookie",
         "__Host-cd_checkout=1; Max-Age=30; Path=/; Secure; HttpOnly; SameSite=Lax",
       );
+      headers.append("Set-Cookie", `__Host-cd_ref=${reference}; Max-Age=3600; Path=/; HttpOnly; Secure; SameSite=Lax`);
       const ipHash = hash(app + ":" + ip).slice(0, 16);
       const actor = hash(ipHash + ":" + h.get("user-agent"));
       ctx.waitUntil(
@@ -250,12 +258,14 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     get &&
     url.hostname === "dora.pistacks.com" &&
     path === "/" &&
-    url.searchParams.get("checkout") === "success"
-  )
+    (url.searchParams.get("checkout") === "success" || url.searchParams.has("checkout_id"))
+  ) {
+    const id = url.searchParams.get("checkout_id");
     return new Response(null, {
       status: 302,
-      headers: { Location: base + "/pricing?checkout=success" },
+      headers: { Location: base + "/pricing?checkout=success" + (receiptId(id) ? "&checkout_id=" + id : "") },
     });
+  }
   if (path === "/api/v1/entitlement" && !post)
     return fail("POST required", 405);
   if (path === "/health" && get) return json({ ok: true });
@@ -342,6 +352,13 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   if (path === "/api/price-feedback") return priceFeedback(req);
   if (path === "/api/v1/email-capture" || path === "/api/v1/checkout-exit")
     return handleFeedback(req, env, ctx);
+  const license =
+    /^Bearer ([^\s,]+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
+  const paymentRequired = {
+    status: 402,
+    error: "A filing pass or Pro license is required to export.",
+    proUpgrade: proUpgrade(0),
+  };
   if (get) {
     if (Object.hasOwn(routes, path)) return html(page(path, live));
     if (path === "/" + key + ".txt") return send(key);
@@ -467,7 +484,12 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       );
     const pkg = path.match(/^\/api\/package\/([a-f0-9]{48})\.zip$/);
     if (pkg) {
-      const file = await db("zip:" + pkg[1]).download();
+      try {
+        if (!(await licensed(env, license))) return json(paymentRequired, 402);
+      } catch {
+        return fail("License verification unavailable", 503);
+      }
+      const file = await db("zip:" + pkg[1]).download(hash(license));
       return file
         ? new Response(Buffer.from(file.base64, "base64"), {
             headers: {
@@ -534,7 +556,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   const isIngest = path === "/api/ingest";
   const bytes = await readBody(
     req,
-    checking ? 1024 : isIngest ? 10 * 1024 * 1024 : 8 * 1024 * 1024,
+    checking || path === "/api/v1/receipt" ? 1024 : isIngest ? 10 * 1024 * 1024 : 8 * 1024 * 1024,
   );
   if (bytes instanceof Response) return bytes;
   const route =
@@ -584,11 +606,10 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
         message: sanitizeOpsMessage(first.message),
       });
   }
-  const license =
-    /^Bearer ([^\s,]+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ??
-    "";
+
   if (lookup && !license) return fail("Bearer license required", 401);
-  const needsLicense = [
+  const deliverable = /^\/api\/deliverables\/(workbook|chase-pack|review-record)$/.test(path);
+  const needsLicense = deliverable || [
     "/api/compile",
     "/api/extract",
     "/api/ingest",
@@ -718,6 +739,17 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     }
     return fail("Invalid UTF-8 or JSON");
   }
+  if (path === "/api/v1/receipt") {
+    if (env.INTENT_LIMIT && !(await env.INTENT_LIMIT.limit({
+      key: "receipt:" + (req.headers.get("cf-connecting-ip") || "local"),
+    })).success) return fail("Too many receipt checks", 429);
+    const kind = body?.orderId != null ? "order" : body?.checkoutId != null ? "polar-checkout" : "reference";
+    const id = body?.orderId ?? body?.checkoutId ??
+      parseCookieValue(req.headers.get("cookie") ?? "", "__Host-cd_ref");
+    if (!id && kind === "reference") return json({ status: "unknown" });
+    if (!receiptId(id)) return fail("Enter the UUID from your Polar receipt.");
+    return json({ status: await db(kind + ":" + hash(id.toLowerCase())).receiptStatus() });
+  }
   if (path === "/api/lei") {
     const lei = typeof body?.lei === "string" ? body.lei : "";
     const check = validateLei(lei);
@@ -761,7 +793,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   }
   async function run(raw: any, exportZip: boolean, initialIssues: Issue[] = []) {
     const register = normalize(raw);
+    if (exportZip) exportEvent("export_attempt");
     const result = await execute(register, exportZip, initialIssues);
+    if ("base64" in result) exportEvent("export");
     const tool = path === "/mcp" ? tools[exportZip ? 1 : 0].name : undefined;
     captureRun(ctx, req, env, started, register, result, tool);
     return result;
@@ -769,36 +803,9 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
   async function execute(register: Register, exportZip: boolean, initialIssues: Issue[] = []) {
     const result = report(verify(register, initialIssues), register);
     if (!exportZip || !result.valid) return result;
-    const leis = [
-      ...new Set(register.tables[ids[1]].map((row) => row.entityLei)),
-    ];
-    // Never use caller-supplied sample headers for billing. Mixed registers
-    // need correction before reserving any real LEIs.
-    const demo = leis.filter((lei) => lei.startsWith("990000DORATEST"));
-    if (pass && demo.length && demo.length !== leis.length)
-      return {
-        ...result,
-        status: 422,
-        error: "Replace all sample reporting LEIs before exporting.",
-      };
-    const billing = pass?.billing;
-    if (
-      !pro ||
-      (pass && leis.length > pass.limit) ||
-      (billing &&
-        !demo.length &&
-        !(await db(billing).passAccess(
-          leis.map((lei) => hash(billing + ":" + lei)),
-        )))
-    )
-      return {
-        ...result,
-        error: pass
-          ? "Pass expired, refunded or LEI limit reached."
-          : "A filing pass is required to export this ZIP.",
-        proUpgrade: proUpgrade(0),
-        status: 402,
-      };
+    const gate = await exportAccess(register);
+    if ("error" in gate) return { ...result, ...gate };
+    const demo = gate.demo;
     const file = {
       ...compile(register),
       ...(pass && demo.length ? { demo: true } : {}),
@@ -806,12 +813,47 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     if (path === "/api/compile" && body.store === false)
       return { ...result, ...file };
     const id = secret();
-    await db("zip:" + id).store(file);
+    await db("zip:" + id).store(file, hash(license));
     if (body.publishBadge === true)
       await db("badge:" + register.tables[ids[0]][0].entityLei).badge(
         register.parameters.refPeriod,
       );
     return { ...result, ...file, downloadUrl: "/api/package/" + id + ".zip" };
+  }
+  function exportEvent(stage: "export_attempt" | "export") {
+    if (!runStage(req)) return;
+    const ip = req.headers.get("cf-connecting-ip");
+    emitOps(ctx, req, { app, kind: "funnel", stage, route: path,
+      ...(ip && { ipHash: hash(app + ":" + ip).slice(0, 16) }),
+    });
+  }
+  async function exportAccess(register: Register) {
+    if (!pro) return paymentRequired;
+    const leis = [
+      ...new Set(register.tables[ids[1]].map((row) => row.entityLei)),
+    ];
+    if (pass && (!leis.includes(register.tables[ids[0]][0]?.entityLei) ||
+      !leis.every(lei => validateCanonicalLei(lei).valid)))
+      return { status: 422, error: "Supply valid reporting LEIs before exporting." };
+    // Never use caller-supplied sample headers for billing. Mixed registers
+    // need correction before reserving any real LEIs.
+    const demo = leis.filter((lei) => lei.startsWith("990000DORATEST"));
+    if (pass && demo.length && demo.length !== leis.length)
+      return {
+        status: 422,
+        error: "Replace all sample reporting LEIs before exporting.",
+      };
+    const billing = pass?.billing;
+    if (
+      (pass && leis.length > pass.limit) ||
+      (billing &&
+        !demo.length &&
+        !(await db(billing).passAccess(
+          leis.map((lei) => hash(billing + ":" + lei)),
+        )))
+    )
+      return { ...paymentRequired, error: "Pass expired, refunded or LEI limit reached." };
+    return { demo };
   }
   if (path === "/mcp") {
     return mcp(
@@ -835,6 +877,12 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       },
     );
   }
+  if (deliverable) {
+    exportEvent("export_attempt");
+    if (!pro) return json(paymentRequired, 402);
+    const gate = await exportAccess(normalize(body.register ?? body));
+    if ("error" in gate) return json(gate, gate.status);
+  }
   if (path === "/api/deliverables/workbook") {
     const reg = normalize(body.register ?? body);
     const archiveFindings = Array.isArray(body.archiveFindings)
@@ -845,6 +893,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     const xlsxBytes = buildReadinessWorkbook(reg, v, meta);
     const entitySlug = (reg.tables["b_01.01"][0]?.entityLei || "DORA").replace(/[^A-Z0-9_-]/gi, "");
     const periodSlug = (reg.parameters.refPeriod || "draft").replace(/[^0-9-]/g, "");
+    exportEvent("export");
     return new Response(xlsxBytes, {
       status: 200,
       headers: {
@@ -862,9 +911,8 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
       : [];
     const v = verify(reg, archiveFindings);
     const pack = buildEvidenceChasePack(reg, v);
-    if (/application\/json/i.test(req.headers.get("accept") ?? "")) {
-      return json(pack);
-    }
+    exportEvent("export");
+    if (/application\/json/i.test(req.headers.get("accept") ?? "")) return json(pack);
     return new Response(pack.markdown, {
       status: 200,
       headers: {
@@ -882,6 +930,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     const meta = (body.meta ?? {}) as DeliverableMeta;
     const v = verify(reg, archiveFindings);
     const doc = buildInternalReviewRecord(reg, v, meta);
+    exportEvent("export");
     return new Response(doc, {
       status: 200,
       headers: {
@@ -901,7 +950,7 @@ async function handle(req: Request, env: Bindings, ctx: ExecutionContext) {
     );
     return json(
       result,
-      "status" in result
+      "status" in result && typeof result.status === "number"
         ? result.status
         : !result.valid && path === "/api/compile"
           ? 422

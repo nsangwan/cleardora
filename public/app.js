@@ -28,16 +28,40 @@ document.addEventListener(
   },
   true,
 );
+const checkoutQuery = new URLSearchParams(location.search);
+const canceled = ["cancel", "canceled", "cancelled"].includes(checkoutQuery.get("checkout"));
+async function checkReceipt(payload, output, retries = 0) {
+  try {
+    const { status } = await api("v1/receipt", payload);
+    if (status === "pending" && retries && !$("checkout-success-banner").hidden) {
+      setTimeout(() => checkReceipt(payload, output, retries - 1), 3000);
+      return;
+    }
+    output.textContent = status === "paid"
+      ? "Payment confirmed. Enter your Polar license to activate exports."
+      : status === "refunded"
+        ? "This payment was refunded."
+        : "Payment not confirmed yet. Check your receipt or contact hello@pistacks.com before paying again.";
+  } catch (error) {
+    output.textContent = error.message || "Check your receipt in the Polar customer portal.";
+  }
+}
+if ($("receipt-form")) $("receipt-form").onsubmit = (event) => {
+  event.preventDefault();
+  const output = $("receipt-status");
+  output.textContent = "Checking receipt…";
+  checkReceipt({ orderId: event.target.elements.orderId.value.trim() }, output);
+};
 if ($("checkout-success-banner")) {
   const banner = $("checkout-success-banner");
   const dismiss = $("checkout-success-dismiss");
   if (dismiss) dismiss.onclick = () => (banner.hidden = true);
   if (
-    typeof location !== "undefined" &&
-    new URLSearchParams(location.search).get("checkout") === "success"
+    !canceled && (checkoutQuery.get("checkout") === "success" || checkoutQuery.has("checkout_id"))
   ) {
     banner.hidden = false;
-    $("license")?.querySelector?.("input")?.focus?.();
+    const checkoutId = checkoutQuery.get("checkout_id");
+    checkReceipt(checkoutId ? { checkoutId } : {}, $("payment-status"), 5);
   }
 }
 let configLoaded = false;
@@ -65,8 +89,11 @@ function hydrateConversionConfig() {
     .catch(() => {});
 }
 if ($("wise-invoice-form")) {
-  if (location.hash === "#wise-invoice-panel")
-    $("wise-invoice-panel").open = true;
+  const openInvoice = () => {
+    if (location.hash === "#wise-invoice-panel") $("wise-invoice-panel").open = true;
+  };
+  openInvoice();
+  window.addEventListener("hashchange", openInvoice);
   const leadForm = $("wise-invoice-form");
   const leadStatus = $("lead-status");
   const leadSubmit = $("lead-submit");
@@ -123,7 +150,7 @@ if ($("wise-invoice-form")) {
 }
 async function api(path, body, headers = {}) {
   if (isInternal()) headers["X-PiStack-Internal"] = "1";
-  if (sessionStorage.license && !location.pathname.startsWith("/supplier/"))
+  if (path !== "v1/receipt" && sessionStorage.license && !location.pathname.startsWith("/supplier/"))
     headers.Authorization = "Bearer " + sessionStorage.license;
   const response = await fetch(
     "/api/" + path,
@@ -633,6 +660,7 @@ if ($("preset")) {
     try {
       const headers = { "Content-Type": "application/json" };
       if (isInternal()) headers["X-PiStack-Internal"] = "1";
+      if (sessionStorage.license) headers.Authorization = "Bearer " + sessionStorage.license;
       const resp = await fetch("/api/deliverables/" + endpoint, {
         method: "POST",
         headers,
@@ -642,7 +670,12 @@ if ($("preset")) {
           meta: { sourceFilename, sourceDigest, revision: workspaceRevision || 1 },
         }),
       });
-      if (!resp.ok) throw Error("Could not generate deliverable.");
+      if (resp.status === 402) {
+        const denied = await resp.json();
+        offer(denied, denied.error);
+        return notice(denied.error);
+      }
+      if (!resp.ok) throw Error((await resp.json()).error || "Could not generate deliverable.");
       const blob = await resp.blob();
       const cd = resp.headers.get("content-disposition") || "";
       const match = /filename="([^"]+)"/.exec(cd);
@@ -690,7 +723,11 @@ if ($("preset")) {
         "post_export_filing",
       );
       const a = document.createElement("a");
-      a.href = r.downloadUrl;
+      // Anchor navigation cannot attach the Bearer header required by /api/package.
+      const bytes = Uint8Array.from(atob(r.base64), c => c.charCodeAt(0));
+      const zipUrl = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
+      a.href = zipUrl;
+      setTimeout(() => URL.revokeObjectURL(zipUrl), 86400000);
       a.download = r.filename;
       a.textContent = "Download ZIP again";
       $("download").replaceChildren(a, " · SHA-256 " + r.sha256);
@@ -771,7 +808,7 @@ if ($("checklist")) {
 
 if (
   $("checkout-exit") &&
-  new URLSearchParams(location.search).get("checkout") === "canceled"
+  canceled
 ) {
   const panel = $("checkout-exit");
   const choices = panel.querySelector(".choices");

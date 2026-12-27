@@ -241,7 +241,10 @@ it("export and download", async () => {
     templateCount: 15,
     errorCount: 0,
   });
-  const res = await call(result.downloadUrl);
+  expect((await call(result.downloadUrl)).status).toBe(402);
+  const res = await worker.fetch(new Request("https://unit.test" + result.downloadUrl, {
+    headers: { Authorization: "Bearer unit-key" },
+  }), { ...env, PRO_KEY: "unit-key" }, createExecutionContext());
   expect(hash(new Uint8Array(await res.arrayBuffer()))).toBe(result.sha256);
 });
 it("upload archive", async () => {

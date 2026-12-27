@@ -1,3 +1,5 @@
+import worker from "../src/index";
+import { createExecutionContext } from "cloudflare:test";
 import { describe, it, expect } from "vitest";
 import { env, exports } from "cloudflare:workers";
 import { zipSync, strToU8, unzipSync } from "fflate";
@@ -336,14 +338,14 @@ describe("Pillar 3: Injection-safe, financially accurate deliverables", () => {
   it("generates XSS-safe Pre-Filing Readiness & Internal Review Record with 3 digests and restrictive CSP", async () => {
     const reg = sample(0, "DE");
     reg.tables["b_01.01"][0].name = '<img src=x onerror=alert("xss")> Bank AG';
-    const resp = await exports.default.fetch(`${ORIGIN}/api/deliverables/review-record`, {
+    const resp = await worker.fetch(new Request(`${ORIGIN}/api/deliverables/review-record`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      headers: { "Content-Type": "application/json", Origin: ORIGIN, Authorization: "Bearer unit-key" },
       body: JSON.stringify({
         register: reg,
         meta: { sourceDigest: "abc123", packageDigest: "def456" },
       }),
-    });
+    }), { ...env, PRO_KEY: "unit-key" }, createExecutionContext());
     expect(resp.status).toBe(200);
     expect(resp.headers.get("content-security-policy")).toBe(
       "default-src 'none'; style-src 'unsafe-inline'",

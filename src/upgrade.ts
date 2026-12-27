@@ -6,6 +6,7 @@ export const FILING_URL = "https://cleardora.pistacks.com/checkout/filing-pass";
 export const ADVISOR_URL =
   "https://cleardora.pistacks.com/checkout/advisor-pass";
 export const passes = {
+  receiptUrl: "https://cleardora.pistacks.com/pricing#receipt",
   plan: "2027 Filing Pass ($199 once)",
   filingPassUrl: FILING_URL,
   advisorPassUrl: ADVISOR_URL,
@@ -76,6 +77,7 @@ export function getPublicConfig(env: {
 export function proUpgrade(errorCount: number, templateCount = ids.length) {
   return {
     ...passes,
+    checkoutUrl: FILING_URL,
     url: FILING_URL,
     wiseInvoiceUrl: WISE_INVOICE_URL,
     errorCount,

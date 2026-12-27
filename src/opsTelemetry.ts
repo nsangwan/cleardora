@@ -58,6 +58,8 @@ export type OpsEventPayload =
         | "real_run"
         | "own_data_success"
         | "upgrade_click"
+        | "export_attempt"
+        | "export"
         | "email_capture"
         | "lead_intent";
       route: string;

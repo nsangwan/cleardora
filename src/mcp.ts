@@ -259,6 +259,7 @@ function buildRepairHint(
       : {
           upgrade: {
             ...passes,
+            checkoutUrl: FILING_URL,
             polarCheckoutUrl: FILING_URL,
             wiseInvoiceUrl: WISE_INVOICE_URL,
             pricingUrl: PRICING_URL,
@@ -297,6 +298,7 @@ const pricing = [
   `${advisor.plan} Pass ($${advisor.oneTimeUsd} once) for up to ${advisor.leiLimit} LEIs: ${advisor.url}`,
   `Both passes include unlimited register checks and ZIP exports for ${passes.months} months without auto-renewal. LEI checks and schema lookups share ${limits.free.monthlyMcpCalls} calls/month on either pass.`,
   `Pro ($${PRO_MONTHLY_USD}/mo): ${limits.pro.monthlyMcpCalls.toLocaleString("en-US")} MCP calls/month and unlimited ZIP exports: ${PRO_CHECKOUT_URL}`,
+  `Recover a Polar receipt: ${passes.receiptUrl}`,
   `Wise B2B invoice: ${WISE_INVOICE_URL}`,
   "After payment, set the Authorization: Bearer <Polar license key> header on /mcp requests.",
 ].join("\n");
@@ -417,6 +419,12 @@ export async function mcp(
     (data.valid === false || !!data.error);
   const structuredContent = {
     ...data,
+    ...(data.status === 402
+      ? { repairHint: {
+          summary: "Purchase export access, request a Wise invoice or recover your Polar receipt. Send your license as a Bearer token.",
+          upgrade: mcpMetadata.upgrade,
+        } }
+      : {}),
     ...(needsRepairHint
       ? {
           repairHint: buildRepairHint(

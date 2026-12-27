@@ -93,6 +93,7 @@ it("offers both passes and Wise B2B invoice in the result panel after verificati
         ? null
         : node(id),
   });
+  vi.stubGlobal("window", { addEventListener() {} });
   vi.stubGlobal("sessionStorage", {});
   const register = {
     parameters: {},
@@ -120,7 +121,7 @@ it("offers both passes and Wise B2B invoice in the result panel after verificati
         : path.includes("sample")
           ? register
           : path.endsWith("compile")
-            ? { ...result, downloadUrl: "/file.zip" }
+            ? { ...result, downloadUrl: "/file.zip", base64: "UEs=" }
             : result,
     ),
   );

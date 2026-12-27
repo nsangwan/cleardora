@@ -864,7 +864,9 @@ it("keeps upgrade links without suggesting register repairs for plan and quota l
     const { result } = await response.json<any>();
     expect(result.isError).toBe(true);
     expect(result.structuredContent.status).toBe(status);
-    expect(result.structuredContent.repairHint).toBeUndefined();
+    if (status === 402)
+      expect(result.structuredContent.repairHint.upgrade.receiptUrl).toContain("/pricing#receipt");
+    else expect(result.structuredContent.repairHint).toBeUndefined();
     expect(result._meta.upgrade.checkoutUrl).toBe(
       "https://cleardora.pistacks.com/checkout/filing-pass",
     );

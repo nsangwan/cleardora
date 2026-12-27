@@ -1,6 +1,9 @@
 import { shouldSkipOpsFetch } from "./opsTelemetry";
 import { hash } from "./compiler";
 
+export const receiptId = (id: unknown): id is string =>
+  typeof id === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id);
+
 const validId = (id: unknown): id is string =>
   typeof id === "string" && /^[\w-]{1,128}$/.test(id);
 
@@ -259,6 +262,20 @@ export async function polarWebhook(
         limit,
         payment,
       );
+      const order = hash(data.id);
+      const receipt = (kind: string, id: string) =>
+        env.DORA_DO.getByName(kind + ":" + hash(id.toLowerCase()));
+      if (receiptId(data.id))
+        await receipt("order", data.id).recordReceipt(refunded, order);
+      if (receiptId(data.checkout_id))
+        await receipt("polar-checkout", data.checkout_id).recordReceipt(refunded, order);
+      const ref = data.metadata?.reference_id ?? data.reference_id;
+      if (receiptId(ref)) {
+        const checkout = receipt("reference", ref);
+        const route = limit === 1 ? "filing-pass" : limit === 10 ? "advisor-pass" : "pro";
+        if ((await checkout.checkout())?.route === "/checkout/" + route)
+          await checkout.recordReceipt(refunded, order);
+      }
       return reply(200);
     } catch {
       return reply(503);

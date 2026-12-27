@@ -1012,6 +1012,11 @@ it.each([
     expect(await build(1)).toBe(limit === 1 ? 402 : 200);
     const edited = sample();
     edited.tables["b_01.01"][0].name = "Edited sample";
+    const inconsistent = sample();
+    inconsistent.tables["b_01.01"][0].entityLei = "5493001KJTIIGC8Y1R12";
+    expect((await request("/api/deliverables/workbook", inconsistent, "key", passEnv)).status).toBe(422);
+    expect((await request("/api/deliverables/workbook", sample(1), "key", passEnv)).status)
+      .toBe(limit === 1 ? 402 : 200);
     const demo = await request("/api/compile", edited, "key", passEnv);
     expect(await demo.json<any>()).toMatchObject({ demo: true });
     const own = JSON.parse(
@@ -1151,6 +1156,8 @@ it("issues fresh Polar references and resolves checkout aliases before tracking"
       route + "/",
       "/api" + route,
       "/api" + route + "/",
+      "/api/v1" + route,
+      "/api/v1" + route + "/",
     ]) {
       const res = await checkout(
         new Request(new URL(path + "?reference_id=caller", url), {
@@ -1158,7 +1165,10 @@ it("issues fresh Polar references and resolves checkout aliases before tracking"
         }),
         bindings,
       );
-      references.add(checkoutReference(res, target));
+      const ref = checkoutReference(res, target);
+      references.add(ref);
+      expect(await env.DORA_DO.getByName("reference:" + hash(ref)).checkout())
+        .toMatchObject({ route, workspace: expect.stringMatching(/^[0-9a-f]{64}$/) });
       expect(spy).toHaveBeenCalledTimes(1);
       expect(spy.mock.calls[0][2]).toMatchObject({
         stage: "upgrade_click",
@@ -1167,5 +1177,74 @@ it("issues fresh Polar references and resolves checkout aliases before tracking"
       spy.mockClear();
     }
   }
-  expect(references.size).toBe(12);
+  expect(references.size).toBe(18);
 }, 10000);
+
+it("polls signed receipts by order, checkout and mapped reference without granting access", async () => {
+  const res = await checkout(new Request(new URL("/checkout/filing-pass", url)), passEnv);
+  const ref = checkoutReference(res, passEnv.POLAR_PASS_199_URL);
+  const orderId = crypto.randomUUID(), checkoutId = crypto.randomUUID();
+  const receipt = async (body: object) => {
+    const response = await checkout(new Request(new URL("/api/v1/receipt", url), {
+      method: "POST", headers: { cookie: "__Host-cd_ref=" + ref },
+      body: JSON.stringify(body),
+    }), passEnv);
+    return response.json();
+  };
+  const deliver = async (status: string) => {
+    const data = {
+      product_id: "single", id: orderId, checkout_id: checkoutId,
+      metadata: { reference_id: ref }, paid: true, status, total_amount: 19900,
+      created_at: new Date().toISOString(),
+    };
+    expect((await polarWebhook(signed(JSON.stringify({ type: "order." + status, data })), passEnv)).status).toBe(200);
+  };
+  expect(await receipt({ checkoutId })).toEqual({ status: "pending" });
+  await deliver("paid");
+  for (const query of [{ orderId }, { checkoutId }, {}])
+    expect(await receipt(query)).toEqual({ status: "paid" });
+  await deliver("refunded");
+  await deliver("paid");
+  for (const query of [{ orderId }, { checkoutId }, {}])
+    expect(await receipt(query)).toEqual({ status: "refunded" });
+});
+
+it.each(["compile", "deliverables/workbook", "deliverables/chase-pack", "deliverables/review-record", "mcp"])(
+  "reports blocked and completed %s to Ops and suppresses internal QA", async (kind) => {
+    vi.spyOn(runtime, "isTestRuntime").mockReturnValue(false);
+    const events: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (target, init) => {
+      if (target === ops.OPS_INGEST_URL) {
+        const event = JSON.parse(init.body);
+        if (event.stage?.startsWith("export")) events.push(event.stage);
+      }
+      return Response.json({});
+    }));
+    const register = sample();
+    const body = kind === "mcp" ? {
+      jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "compile_dora_xbrl_csv", arguments: { register } },
+    } : { register };
+    const run = async (paid: boolean, internal = false) => {
+      const ctx = createExecutionContext();
+      const req = new Request(new URL(kind === "mcp" ? "/mcp" : "/api/" + kind, url), {
+        method: "POST", body: JSON.stringify(body),
+        headers: {
+          ...(paid && { Authorization: "Bearer test-key" }),
+          ...(internal && { "X-PiStack-Internal": "1" }),
+        },
+      });
+      const response = await worker.fetch(req, { ...env, PRO_KEY: "test-key" }, ctx);
+      await waitOnExecutionContext(ctx);
+      if (!paid && kind === "mcp")
+        expect((await response.json<any>()).result.structuredContent.status).toBe(402);
+      else expect(response.status).toBe(paid ? 200 : 402);
+    };
+    await run(false);
+    expect(events).toEqual(["export_attempt"]);
+    await run(true);
+    await run(false, true);
+    await run(true, true);
+    expect(events).toEqual(["export_attempt", "export_attempt", "export"]);
+  },
+);

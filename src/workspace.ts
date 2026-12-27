@@ -48,7 +48,6 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS state(k TEXT PRIMARY KEY,v TEXT NOT NULL)",
     );
-    if (!this.get("secret")) this.put("secret", secret());
   }
   private get<T>(k: string): T | undefined {
     const row = this.sql
@@ -182,14 +181,35 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
     this.put(k, used + 1);
     return true;
   }
-  async store(file: ReturnType<typeof compile>) {
+  async startCheckout(route: string, workspace: string) {
+    this.put("checkout", { route, workspace });
+    await this.ctx.storage.setAlarm(Date.now() + 7 * 86400000);
+  }
+  checkout() {
+    return this.get<{ route: string; workspace: string }>("checkout");
+  }
+  // Only signed Polar events write receipt state. Never return license data.
+  recordReceipt(refunded: boolean, order: string) {
+    if (this.get("receipt") !== "refunded") {
+      this.put("receipt", refunded ? "refunded" : "paid");
+      this.put("order", order);
+    }
+  }
+  receiptStatus() {
+    // Existing one-time purchases already have signed billing state.
+    if (this.get("pass")) return this.refunded() ? "refunded" : "paid";
+    return this.get<string>("receipt") ?? "pending";
+  }
+  async store(file: ReturnType<typeof compile>, owner: string) {
+    this.put("owner", owner);
     this.put("name", file.filename);
     for (let i = 0; i < file.base64.length; i += 500000)
       this.put("part" + i, file.base64.slice(i, i + 500000));
     this.put("length", file.base64.length);
     await this.ctx.storage.setAlarm(Date.now() + 86400000);
   }
-  download() {
+  download(owner?: string) {
+    if (!owner || this.get("owner") !== owner) return null;
     const filename = this.get<string>("name");
     if (!filename) return null;
     let base64 = "";
@@ -199,7 +219,7 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
   }
   async alarm() {
     // Zip expiry and billing use separate object names in this namespace.
-    if (this.get("name")) {
+    if (this.get("name") || this.get("checkout")) {
       // deleteAll drops the table while this instance can still serve downloads.
       this.sql.exec("DELETE FROM state");
       return;
@@ -224,13 +244,17 @@ export class DoraWorkspaceDO extends DurableObject<Env> {
     return this.get<string>("period") ?? null;
   }
   signingKey() {
-    return this.get<string>("secret")!;
+    const key = this.get<string>("secret");
+    if (key) return key;
+    const generated = secret();
+    this.put("secret", generated);
+    return generated;
   }
   register() {
     return this.get<Register>("register") ?? null;
   }
   private sign(id: string) {
-    return createHmac("sha256", this.get<string>("secret")!)
+    return createHmac("sha256", this.signingKey())
       .update(id)
       .digest("hex");
   }
